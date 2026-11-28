@@ -29,7 +29,9 @@ class CodalFinancialService:
         self.client = client
 
     def search_reports(self, symbol: str, page: int = 1) -> dict[str, Any]:
-        result = self.client.search_letters(symbol, page=page)
+        result = self.client.search_letters(
+            symbol, page=page, include_children=False
+        )
         items = []
 
         for letter in result["letters"]:
@@ -78,7 +80,9 @@ class CodalFinancialService:
         if not isinstance(tracing_no, str) or not tracing_no.isdigit():
             raise ValueError("tracing_no must contain digits only.")
 
-        result = self.client.search_letters(symbol, page=page)
+        result = self.client.search_letters(
+            symbol, page=page, include_children=False
+        )
 
         letter = next(
             (

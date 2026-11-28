@@ -197,13 +197,20 @@ class CodalClient:
         self,
         symbol: str,
         page: int = 1,
+        include_children: bool = True,
     ) -> dict[str, Any]:
-        """Search Codal letters/reports for a symbol (one page, 20 rows)."""
+        """Search Codal letters/reports for a symbol (one page, 20 rows).
+
+        With include_children=True Codal also returns reports of subsidiary
+        companies under the parent symbol; use False for the company itself.
+        """
         symbol = _clean_str(symbol)
         if symbol is None:
             raise ValueError("symbol must be a non-empty string.")
         if isinstance(page, bool) or not isinstance(page, int) or page < 1:
             raise ValueError("page must be a positive integer.")
+        if not isinstance(include_children, bool):
+            raise ValueError("include_children must be a boolean.")
 
         payload = self._get_json(_SEARCH_PATH, {
             "Symbol": symbol,
@@ -211,7 +218,7 @@ class CodalClient:
             "Length": -1,
             "Audited": "true",
             "NotAudited": "true",
-            "Childs": "true",
+            "Childs": "true" if include_children else "false",
             "Mains": "true",
             "Consolidatable": "true",
             "NotConsolidatable": "true",

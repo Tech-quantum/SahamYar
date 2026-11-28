@@ -6,7 +6,7 @@ from app.services.financial_service import CodalFinancialService
 
 def test_search_reports_sanitizes_provider_rows_and_urls():
     class FakeClient:
-        def search_letters(self, symbol, page=1):
+        def search_letters(self, symbol, page=1, include_children=True):
             assert (symbol, page) == ("فولاد", 2)
             return {
                 "total": 12,
@@ -51,7 +51,7 @@ def test_get_financial_report_rejects_non_numeric_tracing_number():
 
 def test_get_financial_report_never_fetches_unlisted_report():
     class FakeClient:
-        def search_letters(self, symbol, page=1):
+        def search_letters(self, symbol, page=1, include_children=True):
             return {"letters": []}
 
     with pytest.raises(LookupError):
@@ -60,7 +60,7 @@ def test_get_financial_report_never_fetches_unlisted_report():
 
 def test_get_financial_report_requires_html_statement():
     class FakeClient:
-        def search_letters(self, symbol, page=1):
+        def search_letters(self, symbol, page=1, include_children=True):
             return {
                 "letters": [{
                     "tracing_no": 123,
@@ -93,7 +93,7 @@ def test_financial_report_parser_error_does_not_expose_internal_details(
     monkeypatch,
 ):
     class FakeClient:
-        def search_letters(self, symbol, page=1):
+        def search_letters(self, symbol, page=1, include_children=True):
             return {
                 "letters": [{
                     "tracing_no": 123,
