@@ -1,0 +1,6 @@
+{
+  "name": "SahamYar — دستیار تحلیل بازار مالی ایران",
+  "description": "پلتفرم تحلیل بازار سرمایه ایران؛ وضعیت زنده بورس و فرابورس، شاخص‌ها، نمودار قیمت، اندیکاتورهای تکنیکال و اطلاعات کدال متصل به TSETMC",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

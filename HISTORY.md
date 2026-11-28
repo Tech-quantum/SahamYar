@@ -72,6 +72,33 @@ At the last local status check, two untracked files were preserved and were
 not part of the tracked main snapshot: app.py and
 settings.gradle.kts.before-aliyun.
 
+## 2026-11-28 - Web client, AI technical widget, and Codal HTML statement parser (`web/`)
+
+Added a standalone Node/Express + React RTL web frontend and backend port under
+`web/` aligned with SahamYar data contracts and engineering boundaries:
+
+- Connected the web UI directly to `/api/v1/*` endpoints (`stocks/search`,
+  `info`, `price`, `history`, `analysis`, `ai-technical-report`,
+  `codal`, `financial-reports/:tracing_no`, `market/status`,
+  `stocks/:ins_code/market-status`, and `market/overview`).
+- Ported Tehran market calendar (`web/server/marketCalendar.ts`), TSETMC client
+  (`web/server/tsetmc.ts`), bounded LRU price cache (`web/server/priceService.ts`),
+  technical indicators (`web/server/indicators.ts`), and Codal client & 5-statement
+  HTML parser (`web/server/codal.ts`, `web/server/codalParser.ts`) to TypeScript,
+  aligned with `includeChildren=false` (`Childs=false`).
+- Added server-side Gemini short-term technical analysis report generation
+  (`web/server/aiAnalysis.ts`, `AiTechnicalWidget`) keeping source facts,
+  technical calculations, and AI commentary separated.
+- Added interactive 5-statement Codal HTML viewer inside `StockDetailPanel`
+  (`GET /api/v1/stocks/:ins_code/financial-reports/:tracing_no`).
+
+Items that remain incomplete and must not yet be treated as complete:
+- Automated Codal ingestion/persistence across symbols in the backend.
+- Finalized fundamental analysis ratios engine and multi-period fundamental scoring.
+- News and announcement impact analysis and global/macro/geopolitical layers.
+- Persistent multi-user watchlist/alert delivery backend.
+- End-to-end live Codal connectivity verification from restricted cloud egress environments.
+
 ## Persistent engineering principles
 - Preserve local changes and untracked files.
 - Never commit, push or merge without explicit approval.
