@@ -1,0 +1,5 @@
+cd ~/SahamYar/repo-check/backend
+sed -i 's/def search_letters(self, symbol, page=1):/def search_letters(self, symbol, page=1, include_children=True):/' tests/test_financial_service.py
+grep -n "def search_letters" tests/test_financial_service.py
+python -m pytest -q 2>&1 | tail -4
+
