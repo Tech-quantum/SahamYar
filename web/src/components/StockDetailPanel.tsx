@@ -39,6 +39,11 @@ interface StockDetailPanelProps {
   onBack?: () => void;
   isWatched: boolean;
   onToggleWatch: (entry: WatchlistEntry) => void;
+  onAnalysisStateChange?: (
+    analysis: StockAnalysisResponse | null,
+    loading: boolean,
+    error: string | null,
+  ) => void;
 }
 
 export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
@@ -46,6 +51,7 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
   onBack,
   isWatched,
   onToggleWatch,
+  onAnalysisStateChange,
 }) => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -82,6 +88,7 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
     else setLoading(true);
     setError(null);
     setPartialWarning(null);
+    onAnalysisStateChange?.(null, true, null);
 
     try {
       const detailRes = await sahamyarApi.getStockDetail(insCode, signal);
@@ -104,6 +111,11 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
         if (signal?.aborted) return;
         setAnalysis(analysisRes);
         setSymbolMarketStatus(mktStatusRes);
+        onAnalysisStateChange?.(
+          analysisRes,
+          false,
+          analysisRes ? null : 'تحلیل ساختاریافته این نماد دریافت نشد.',
+        );
         return;
       }
 
@@ -126,10 +138,15 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
           ? historyRes.value
           : (failedParts.push('تاریخچه قیمت'), null),
       );
-      setAnalysis(
+      const resolvedAnalysis =
         analysisRes.status === 'fulfilled'
           ? analysisRes.value
-          : (failedParts.push('محاسبه تحلیل'), null),
+          : (failedParts.push('محاسبه تحلیل'), null);
+      setAnalysis(resolvedAnalysis);
+      onAnalysisStateChange?.(
+        resolvedAnalysis,
+        false,
+        resolvedAnalysis ? null : 'محاسبه تحلیل نماد با خطا مواجه شد.',
       );
       setSymbolMarketStatus(mktStatusRes.status === 'fulfilled' ? mktStatusRes.value : null);
 
@@ -140,7 +157,9 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
       }
     } catch (err) {
       if (signal?.aborted || (err as Error).name === 'AbortError') return;
-      setError((err as Error).message || 'خطا در دریافت اطلاعات نماد');
+      const message = (err as Error).message || 'خطا در دریافت اطلاعات نماد';
+      setError(message);
+      onAnalysisStateChange?.(null, false, message);
     } finally {
       if (!signal?.aborted) {
         setLoading(false);
@@ -164,10 +183,11 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
     loadAll(false, controller.signal);
 
     return () => {
-      controller.abort();
+      loadAbortRef.current?.abort();
+      loadAbortRef.current = null;
       codalAbortRef.current?.abort();
     };
-  }, [insCode]);
+  }, [insCode, onAnalysisStateChange]);
 
   const loadCodalReports = async () => {
     codalAbortRef.current?.abort();
@@ -585,6 +605,12 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                       <p className="mt-2 text-[11px] leading-5 text-[#A6ABB3]">
                         {layer.message ?? (isOk ? `منبع: ${layer.source ?? 'TSETMC'}` : 'منبع متصل نیست')}
                       </p>
+                      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-[#A6ABB3]/80">
+                        <span>منبع: {layer.source ?? "متصل نیست"}</span>
+                        {layer.retrieved_at && Number.isFinite(Date.parse(layer.retrieved_at)) && (
+                          <span>دریافت: {new Date(layer.retrieved_at).toLocaleString("fa-IR", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Tehran" })}</span>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -819,6 +845,27 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                                 : parsedCodal.report.unit === 'rial'
                                   ? 'ریال'
                                   : parsedCodal.report.unit}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#A6ABB3]">
+                        {parsedCodal.origin === 'manual_html_import' && (
+                          <span className="text-sky-400">منشأ: ورود دستی فایل HTML</span>
+                        )}
+                        {parsedCodal.origin === 'codal_live' && parsedCodal.from_cache === true && (
+                          <span className="text-amber-400">منشأ: کدال · نسخه ذخیره‌شده</span>
+                        )}
+                        {parsedCodal.origin === 'codal_live' && parsedCodal.from_cache !== true && (
+                          <span className="text-[#16C784]">منشأ: دریافت مستقیم از کدال</span>
+                        )}
+                        {parsedCodal.saved_at && (
+                          <span>
+                            آخرین ذخیره‌سازی:{' '}
+                            {new Intl.DateTimeFormat('fa-IR', {
+                              dateStyle: 'medium',
+                              timeStyle: 'short',
+                            }).format(new Date(parsedCodal.saved_at))}
                           </span>
                         )}
                       </div>

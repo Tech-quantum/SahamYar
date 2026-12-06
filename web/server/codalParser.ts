@@ -253,8 +253,11 @@ export function expandTableRows(rows: HtmlCell[][]): HtmlCell[][] {
 }
 
 function detectReportUnit(document: string): string | null {
-  const plain = normalizeText(decodeHtmlEntities(document.replace(/<[^>]+>/g, ' ')));
-  if (plain.includes('کلیه مبالغ درج شده به میلیون ریال می باشد')) {
+  const plain = normalizeLabel(decodeHtmlEntities(document.replace(/<[^>]+>/g, ' ')));
+  if (
+    plain.includes(normalizeLabel('کلیه مبالغ درج شده به میلیون ریال می باشد')) ||
+    plain.includes(normalizeLabel('کلیه مبالغ به میلیون ریال است'))
+  ) {
     return 'million_rial';
   }
   return null;
@@ -610,6 +613,211 @@ export interface StandardizedStatement {
   }[];
 }
 
+
+type CodalJsonCell = {
+  rowSequence?: number;
+  columnSequence?: number;
+  rowSpan?: number;
+  colSpan?: number;
+  value?: unknown;
+  valueTypeName?: string;
+  cssClass?: string;
+};
+
+type CodalJsonSheet = {
+  code?: number | string;
+  title_Fa?: string;
+  tables?: { description?: string | null; cells?: CodalJsonCell[] }[];
+};
+
+function extractCodalDatasource(document: string): { sheets?: CodalJsonSheet[] } | null {
+  const match = /var\s+datasource\s*=\s*/.exec(document);
+  if (!match) return null;
+
+  let start = match.index + match[0].length;
+  while (/\s/.test(document[start] ?? '')) start++;
+  if (document[start] !== '{') return null;
+
+  let depth = 0;
+  let quoted = false;
+  let escaped = false;
+  let end = start;
+
+  for (; end < document.length; end++) {
+    const ch = document[end];
+
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') quoted = false;
+      continue;
+    }
+
+    if (ch === '"') quoted = true;
+    else if (ch === '{' || ch === '[') depth++;
+    else if (ch === '}' || ch === ']') {
+      depth--;
+      if (depth === 0) {
+        end++;
+        break;
+      }
+    }
+  }
+
+  if (depth !== 0) throw new Error('Codal datasource JSON is incomplete.');
+  return JSON.parse(document.slice(start, end)) as { sheets?: CodalJsonSheet[] };
+}
+
+export function parseAndStandardizeCodalDocuments(documents: string[]) {
+  const sheets = new Map<string, CodalJsonSheet>();
+  for (const document of documents) {
+    const datasource = extractCodalDatasource(document);
+    if (!datasource) throw new Error('Codal response has no datasource.');
+    for (const sheet of datasource.sheets ?? []) {
+      const code = String(sheet.code ?? '');
+      if (['1', '1058', '0', '1060', '9'].includes(code)) {
+        sheets.set(code, sheet);
+      }
+    }
+  }
+  if (sheets.size !== 5) {
+    throw new Error(`Codal returned ${sheets.size} of 5 financial statements.`);
+  }
+  return parseAndStandardizeCodalHtml(
+    codalJsonToCompatibleHtml({ sheets: [...sheets.values()] }),
+  );
+}
+
+function escapeCodalHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function codalJsonSheetToRows(sheet: CodalJsonSheet): HtmlCell[][] {
+  const table = [...(sheet.tables ?? [])]
+    .filter((item) => (item.cells?.length ?? 0) > 0)
+    .sort((a, b) => (b.cells?.length ?? 0) - (a.cells?.length ?? 0))[0];
+
+  if (!table?.cells?.length) {
+    throw new Error(`Codal JSON sheet has no populated table: ${sheet.code}`);
+  }
+
+  const grouped = new Map<number, CodalJsonCell[]>();
+  for (const cell of table.cells) {
+    const row = Number(cell.rowSequence);
+    const col = Number(cell.columnSequence);
+    if (!Number.isInteger(row) || row < 1 || !Number.isInteger(col) || col < 1) continue;
+    const list = grouped.get(row) ?? [];
+    list.push(cell);
+    grouped.set(row, list);
+  }
+
+  if (!grouped.size) throw new Error('Codal JSON table has no valid cell coordinates.');
+
+  const maxRow = Math.max(...grouped.keys());
+  const rows: HtmlCell[][] = [];
+
+  const blankCell = (): HtmlCell => ({
+    tag: 'td',
+    classes: [],
+    rowspan: '1',
+    colspan: '1',
+    text: '',
+    normalized_text: '',
+  });
+
+  for (let rowNo = 1; rowNo <= maxRow; rowNo++) {
+    const source = (grouped.get(rowNo) ?? []).sort(
+      (a, b) => Number(a.columnSequence) - Number(b.columnSequence),
+    );
+    const row: HtmlCell[] = [];
+    let cursor = 1;
+
+    for (const cell of source) {
+      const col = Number(cell.columnSequence);
+      if (col < cursor) continue;
+
+      while (cursor < col) {
+        row.push(blankCell());
+        cursor++;
+      }
+
+      const value = cell.value == null ? '' : String(cell.value);
+      row.push({
+        tag: 'td',
+        classes: String(cell.cssClass ?? '').split(/\s+/).filter(Boolean),
+        rowspan: String(Math.max(1, Number(cell.rowSpan) || 1)),
+        colspan: String(Math.max(1, Number(cell.colSpan) || 1)),
+        text: value,
+        normalized_text: normalizeText(value),
+      });
+
+      cursor = col + Math.max(1, Number(cell.colSpan) || 1);
+    }
+
+    rows.push(row);
+  }
+
+  return rows;
+}
+
+function codalJsonToCompatibleHtml(datasource: { sheets?: CodalJsonSheet[] }): string {
+  const codeToName: Record<string, StatementName> = {
+    '1': 'income_statement',
+    '1058': 'comprehensive_income',
+    '0': 'balance_sheet',
+    '1060': 'equity_changes',
+    '9': 'cash_flow',
+  };
+
+  const sheets = datasource.sheets ?? [];
+  const sections = new Map<StatementName, { rows: HtmlCell[][]; description: string }>();
+
+  for (const sheet of sheets) {
+    const name = codeToName[String(sheet.code)];
+    if (!name) continue;
+
+    const table = [...(sheet.tables ?? [])]
+      .filter((item) => (item.cells?.length ?? 0) > 0)
+      .sort((a, b) => (b.cells?.length ?? 0) - (a.cells?.length ?? 0))[0];
+
+    sections.set(name, {
+      rows: codalJsonSheetToRows(sheet),
+      description: String(table?.description ?? ''),
+    });
+  }
+
+  if (!sections.size) throw new Error('Codal datasource contains no supported financial statement.');
+
+  return STATEMENT_NAMES.map((name) => {
+    const section = sections.get(name);
+    const rows = section?.rows ?? [[{
+      tag: 'td', classes: [], rowspan: '1', colspan: '1',
+      text: 'شرح', normalized_text: 'شرح',
+    }]];
+
+    const tableHtml = rows.map((row) =>
+      `<tr>${row.map((cell) => {
+        const attrs = [
+          cell.classes.length ? ` class="${escapeCodalHtml(cell.classes.join(' '))}"` : '',
+          cell.rowspan !== '1' ? ` rowspan="${cell.rowspan}"` : '',
+          cell.colspan !== '1' ? ` colspan="${cell.colspan}"` : '',
+        ].join('');
+        return `<td${attrs}>${escapeCodalHtml(cell.text)}</td>`;
+      }).join('')}</tr>`
+    ).join('');
+
+    const description = section?.description
+      ? `<p>${escapeCodalHtml(section.description)}</p>`
+      : '';
+
+    return `<app-statement>${description}<table>${tableHtml}</table></app-statement>`;
+  }).join('');
+}
+
 export function parseAndStandardizeCodalHtml(document: string): {
   source: 'Codal';
   parser_version: number;
@@ -618,6 +826,11 @@ export function parseAndStandardizeCodalHtml(document: string): {
 } {
   if (!document || !document.trim()) {
     throw new Error('Codal HTML document must be a non-empty string.');
+  }
+
+  const datasource = extractCodalDatasource(document);
+  if (datasource) {
+    return parseAndStandardizeCodalHtml(codalJsonToCompatibleHtml(datasource));
   }
 
   const starts: number[] = [];
@@ -731,7 +944,7 @@ export function parseAndStandardizeCodalHtml(document: string): {
 
     statements[name] = {
       row_count: rawRows.length,
-      column_count: rawRows.reduce((m, r) => Math.max(m, r.length), 0),
+      column_count: logicalRows.reduce((m, r) => Math.max(m, r.length), 0),
       column_metadata: columnMeta,
       extracted_rows: extractedRows,
       metrics,
@@ -774,7 +987,7 @@ export function parseAndStandardizeCodalHtml(document: string): {
 
   return {
     source: 'Codal',
-    parser_version: 1,
+    parser_version: 2,
     unit: reportUnit,
     statements,
   };

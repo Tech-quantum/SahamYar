@@ -1,11 +1,28 @@
 import {
   AiTechnicalReportRequest,
   AiTechnicalReportResponse,
+  AnnouncementImpactResponse,
+  BuySellTimingRequest,
+  BuySellTimingResponse,
   CodalFinancialReportDetailResponse,
   FinancialReportsResponse,
+  FundamentalAnalysisResponse,
   HealthResponse,
   MarketOverviewResponse,
+  MarketRegimeAiContext,
+  MarketRegimeResponse,
+  MarketScenarioSummaryRequest,
+  MarketScenarioSummaryResponse,
   MarketStatusResponse,
+  MarketWatchResponse,
+  ObserverMessageItem,
+  ObserverMessagesResponse,
+  PriceAlertCondition,
+  PriceAlertEntry,
+  PriceAlertLevelKind,
+  RegimeBacktestResponse,
+  RegimeCalibrationProfile,
+  RegimeHistoryResponse,
   StockAnalysisResponse,
   StockDetailResponse,
   StockHistoryResponse,
@@ -14,11 +31,17 @@ import {
   StockSearchResponse,
 } from '../types/market';
 
-async function apiGet<T>(url: string, signal?: AbortSignal): Promise<T> {
+async function apiRequest<T>(
+  url: string,
+  options: RequestInit = {},
+): Promise<T> {
   const res = await fetch(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    signal,
+    ...options,
+    headers: {
+      Accept: 'application/json',
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...options.headers,
+    },
   });
 
   const text = await res.text();
@@ -41,42 +64,83 @@ async function apiGet<T>(url: string, signal?: AbortSignal): Promise<T> {
 }
 
 export const sahamyarApi = {
-  getHealth: (signal?: AbortSignal) => apiGet<HealthResponse>('/health', signal),
+  getHealth: (signal?: AbortSignal) => apiRequest<HealthResponse>('/health', { signal }),
   getMarketStatus: (signal?: AbortSignal) =>
-    apiGet<MarketStatusResponse>('/api/v1/market/status', signal),
+    apiRequest<MarketStatusResponse>('/api/v1/market/status', { signal }),
   getMarketOverview: (signal?: AbortSignal) =>
-    apiGet<MarketOverviewResponse>('/api/v1/market/overview', signal),
+    apiRequest<MarketOverviewResponse>('/api/v1/market/overview', { signal }),
+  getMarketRegime: (
+    forceRefresh = false,
+    profile: RegimeCalibrationProfile = 'standard',
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams();
+    if (forceRefresh) qs.set('refresh', '1');
+    if (profile && profile !== 'standard') qs.set('profile', profile);
+    const query = qs.toString();
+    return apiRequest<MarketRegimeResponse>(
+      `/api/v1/market/regime${query ? `?${query}` : ''}`,
+      { signal },
+    );
+  },
+  getRegimeHistory: (limit = 20, signal?: AbortSignal) =>
+    apiRequest<RegimeHistoryResponse>(`/api/v1/market/regime/history?limit=${limit}`, { signal }),
+  getRegimeBacktest: (days = 365, signal?: AbortSignal) =>
+    apiRequest<RegimeBacktestResponse>(`/api/v1/market/regime/backtest?days=${days}`, { signal }),
+  getMarketMessages: (signal?: AbortSignal) =>
+    apiRequest<ObserverMessagesResponse>('/api/v1/market/messages', { signal }),
+  getMarketWatch: (
+    params: { market?: string; category?: string; q?: string; limit?: number | 'all' } = {},
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams();
+    if (params.market) qs.set('market', params.market);
+    if (params.category) qs.set('category', params.category);
+    if (params.q) qs.set('q', params.q);
+    if (params.limit !== undefined) qs.set('limit', String(params.limit));
+    return apiRequest<MarketWatchResponse>(`/api/v1/market/watch?${qs.toString()}`, { signal });
+  },
   searchStocks: (query: string, signal?: AbortSignal) =>
-    apiGet<StockSearchResponse>(
+    apiRequest<StockSearchResponse>(
       `/api/v1/stocks/search?q=${encodeURIComponent(query.trim())}`,
-      signal,
+      { signal },
     ),
   getStockDetail: (insCode: string, signal?: AbortSignal) =>
-    apiGet<StockDetailResponse>(`/api/v1/stocks/${encodeURIComponent(insCode)}`, signal),
+    apiRequest<StockDetailResponse>(`/api/v1/stocks/${encodeURIComponent(insCode)}`, { signal }),
   getStockPrices: (insCode: string, forceRefresh = false, signal?: AbortSignal) =>
-    apiGet<StockPriceResponse>(
+    apiRequest<StockPriceResponse>(
       `/api/v1/stocks/${encodeURIComponent(insCode)}/prices${forceRefresh ? '?refresh=1' : ''}`,
-      signal,
+      { signal },
     ),
   getStockHistory: (insCode: string, count = 365, signal?: AbortSignal) =>
-    apiGet<StockHistoryResponse>(
+    apiRequest<StockHistoryResponse>(
       `/api/v1/stocks/${encodeURIComponent(insCode)}/history?count=${count}`,
-      signal,
+      { signal },
     ),
   getStockAnalysis: (insCode: string, count = 365, signal?: AbortSignal) =>
-    apiGet<StockAnalysisResponse>(
+    apiRequest<StockAnalysisResponse>(
       `/api/v1/stocks/${encodeURIComponent(insCode)}/analysis?count=${count}`,
-      signal,
+      { signal },
     ),
   getStockMarketStatus: (insCode: string, signal?: AbortSignal) =>
-    apiGet<StockMarketStatusResponse>(
+    apiRequest<StockMarketStatusResponse>(
       `/api/v1/stocks/${encodeURIComponent(insCode)}/market-status`,
-      signal,
+      { signal },
+    ),
+  getStockMessages: (insCode: string, signal?: AbortSignal) =>
+    apiRequest<ObserverMessagesResponse>(
+      `/api/v1/stocks/${encodeURIComponent(insCode)}/messages`,
+      { signal },
+    ),
+  getFundamentals: (insCode: string, tracingNo?: string | null, signal?: AbortSignal) =>
+    apiRequest<FundamentalAnalysisResponse>(
+      `/api/v1/stocks/${encodeURIComponent(insCode)}/fundamentals${tracingNo ? `?tracing_no=${encodeURIComponent(tracingNo)}` : ''}`,
+      { signal },
     ),
   getFinancialReports: (insCode: string, page = 1, signal?: AbortSignal) =>
-    apiGet<FinancialReportsResponse>(
+    apiRequest<FinancialReportsResponse>(
       `/api/v1/stocks/${encodeURIComponent(insCode)}/financial-reports?page=${page}`,
-      signal,
+      { signal },
     ),
   getFinancialReport: (
     insCode: string,
@@ -84,44 +148,169 @@ export const sahamyarApi = {
     page = 1,
     signal?: AbortSignal,
   ) =>
-    apiGet<CodalFinancialReportDetailResponse>(
+    apiRequest<CodalFinancialReportDetailResponse>(
       `/api/v1/stocks/${encodeURIComponent(insCode)}/financial-reports/${encodeURIComponent(tracingNo)}?page=${page}`,
-      signal,
+      { signal },
     ),
-  generateAiTechnicalReport: async (
+  importCodalHtml: (
     insCode: string,
-    payload: AiTechnicalReportRequest,
+    payload: { html: string; title?: string; published_at?: string; tracing_no?: string },
     signal?: AbortSignal,
-  ): Promise<AiTechnicalReportResponse> => {
-    const res = await fetch(
-      `/api/v1/stocks/${encodeURIComponent(insCode)}/ai-technical-report`,
+  ) =>
+    apiRequest<CodalFinancialReportDetailResponse>(
+      `/api/v1/stocks/${encodeURIComponent(insCode)}/financial-reports/import-html`,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
         body: JSON.stringify(payload),
         signal,
       },
-    );
-    const text = await res.text();
-    let json: unknown = null;
-    try {
-      json = text ? JSON.parse(text) : null;
-    } catch {
-      throw new Error('پاسخ دریافتی از سرور معتبر نیست.');
-    }
-    if (!res.ok) {
-      const detail =
-        json && typeof json === 'object' && 'detail' in json && typeof (json as { detail: unknown }).detail === 'string'
-          ? (json as { detail: string }).detail
-          : `خطای ارتباط با سرور (${res.status})`;
-      throw new Error(detail);
-    }
-    return json as AiTechnicalReportResponse;
-  },
+    ),
+  generateAiTechnicalReport: (
+    insCode: string,
+    payload: AiTechnicalReportRequest,
+    signal?: AbortSignal,
+  ) =>
+    apiRequest<AiTechnicalReportResponse>(
+      `/api/v1/stocks/${encodeURIComponent(insCode)}/ai-technical-report`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        signal,
+      },
+    ),
+  generateMarketScenarioSummary: (
+    payload: MarketScenarioSummaryRequest,
+    signal?: AbortSignal,
+  ) =>
+    apiRequest<MarketScenarioSummaryResponse>('/api/v1/market/regime/ai-summary', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    }),
+  generateBuySellTimingPrediction: (
+    insCode: string,
+    payload: BuySellTimingRequest,
+    signal?: AbortSignal,
+  ) =>
+    apiRequest<BuySellTimingResponse>(
+      `/api/v1/stocks/${encodeURIComponent(insCode)}/timing-prediction`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        signal,
+      },
+    ),
+  analyzeAnnouncementImpact: (
+    insCode: string,
+    payload: {
+      symbol: string | null;
+      name: string | null;
+      observer_messages: Pick<ObserverMessageItem, 'title' | 'description' | 'date'>[];
+      codal_letters: { title: string | null; letter_code: string | null; published_at: string | null }[];
+    },
+    signal?: AbortSignal,
+  ) =>
+    apiRequest<AnnouncementImpactResponse>(
+      `/api/v1/stocks/${encodeURIComponent(insCode)}/announcement-impact`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        signal,
+      },
+    ),
+  listAlerts: (insCode?: string, signal?: AbortSignal) =>
+    apiRequest<{ count: number; items: PriceAlertEntry[]; retrieved_at: string }>(
+      `/api/v1/alerts${insCode ? `?ins_code=${encodeURIComponent(insCode)}` : ''}`,
+      { signal },
+    ),
+  createAlert: (
+    payload: {
+      id?: string;
+      insCode: string;
+      symbol: string | null;
+      condition: PriceAlertCondition;
+      levelKind: PriceAlertLevelKind;
+      targetPrice: number;
+      note?: string;
+    },
+    signal?: AbortSignal,
+  ) =>
+    apiRequest<{ item: PriceAlertEntry }>('/api/v1/alerts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    }),
+  updateAlert: (
+    id: string,
+    payload: { active?: boolean; resetTrigger?: boolean },
+    signal?: AbortSignal,
+  ) =>
+    apiRequest<{ item: PriceAlertEntry }>(`/api/v1/alerts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+      signal,
+    }),
+  deleteAlert: (id: string, signal?: AbortSignal) =>
+    apiRequest<{ deleted: boolean; id: string }>(`/api/v1/alerts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      signal,
+    }),
+  evaluateAlerts: (insCode?: string, signal?: AbortSignal) =>
+    apiRequest<{
+      checked_symbols: number;
+      newly_triggered: PriceAlertEntry[];
+      alerts: PriceAlertEntry[];
+      evaluated_at: string;
+    }>('/api/v1/alerts/evaluate', {
+      method: 'POST',
+      body: JSON.stringify(insCode ? { ins_code: insCode } : {}),
+      signal,
+    }),
 };
+
+export function buildMarketRegimeAiContext(
+  regime: MarketRegimeResponse,
+): MarketRegimeAiContext {
+  const ext = regime.external_feeds;
+  return {
+    model_version: regime.model_version,
+    retrieved_at: regime.retrieved_at,
+    calibration_profile: regime.calibration?.profile,
+    calibration_label: regime.calibration?.label,
+    macro_regime_label: regime.composite.macro_regime_label,
+    systematic_risk: regime.composite.systematic_risk,
+    analysis_reliability: regime.composite.analysis_reliability,
+    axes_summary: regime.axes.map((a) => ({
+      axis_id: a.axis_id,
+      title: a.title,
+      data_status: a.data_status,
+      regime_label: a.regime_label,
+      risk_score: a.risk_score,
+      summary: a.summary.slice(0, 260),
+    })),
+    liquidity_highlights: (regime.liquidity_breakdown ?? []).map((b) => ({
+      label: b.label,
+      traded_value_hemat: Number((b.traded_value_rial / 1e12).toFixed(2)),
+      net_individual_hemat:
+        b.net_individual_rial !== null ? Number((b.net_individual_rial / 1e12).toFixed(2)) : null,
+      avg_change_percent: b.avg_change_percent,
+    })),
+    fx_usd_free_rial: ext?.fx.usd_free_market?.price_rial ?? null,
+    fx_gap_pct: ext?.fx.free_vs_reference_gap_pct ?? null,
+    commodities_summary: (ext?.commodities.items ?? [])
+      .slice(0, 5)
+      .map(
+        (c) =>
+          `${c.label}: $${c.price}${c.change_percent !== null ? ` (${c.change_percent > 0 ? '+' : ''}${c.change_percent}%)` : ''}`,
+      ),
+    geopolitical_headlines_top: (ext?.geopolitical_headlines ?? [])
+      .slice(0, 5)
+      .map((h) => `[${h.source} - ${h.corroboration}] ${h.title}`),
+    alerts_triggered: regime.composite.alert_rules_triggered.map(
+      (r) => `${r.title}: ${r.detail.slice(0, 140)}`,
+    ),
+  };
+}
 
 export function formatAmount(val: number | null | undefined, fractionDigits = 0): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return '—';

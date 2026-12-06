@@ -3,20 +3,33 @@ import express, { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
+import { computeFundamentalAnalysis } from './server/fundamentals';
 import { AiServiceError, generateShortTermTechnicalReport } from './server/aiAnalysis';
-import { CodalService, LookupNotFoundError } from './server/codal';
+import { analyzeAnnouncementsImpact } from './server/announcementAnalysis';
+import {
+  CodalService,
+  CodalRateLimited,
+  CodalVerificationRequired,
+  LookupNotFoundError,
+} from './server/codal';
 import { computeStockAnalysis } from './server/indicators';
 import { MarketCalendarService } from './server/marketCalendar';
 import { PriceDataService } from './server/priceService';
 import { ProviderSchemaError, ProviderUnavailable, TsetmcClient } from './server/tsetmc';
+import { ExternalFeedsService } from './server/externalFeeds';
+import { buildStockExternalLayers, computeIranMarketRegime } from './server/marketRegime';
+import { runMarketRegimeBacktest, RegimeCalibrationProfile } from './server/regimeBacktest';
+import { RegimeHistoryStore } from './server/regimeHistoryStore';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
 const marketCalendar = new MarketCalendarService();
 const tsetmc = new TsetmcClient();
 const priceService = new PriceDataService(tsetmc, marketCalendar);
 const codalService = new CodalService();
+const externalFeeds = new ExternalFeedsService();
+const regimeHistoryStore = new RegimeHistoryStore();
 
 function isValidInsCode(insCode: string): boolean {
   return /^[0-9]{5,30}$/.test(insCode);
@@ -44,7 +57,7 @@ function handleProviderError(res: Response, err: unknown, dataStatus?: string) {
 
 async function startServer() {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '13mb' }));
 
   // Health endpoint
   app.get('/health', (_req: Request, res: Response) => {
@@ -54,6 +67,90 @@ async function startServer() {
       runtime: 'node-express',
       timestamp: new Date().toISOString(),
     });
+  });
+
+  // Market regime analysis
+  app.get('/api/v1/market/regime', async (req: Request, res: Response) => {
+    const allowedProfiles = ['conservative', 'standard', 'sensitive'] as const;
+    const requestedProfile =
+      typeof req.query.profile === 'string' ? req.query.profile : 'standard';
+
+    if (!allowedProfiles.includes(requestedProfile as typeof allowedProfiles[number])) {
+      return res.status(400).json({
+        detail: 'پروفایل کالیبراسیون معتبر نیست.',
+        allowed_profiles: allowedProfiles,
+      });
+    }
+
+    const forceRefresh =
+      req.query.refresh === '1' || req.query.refresh === 'true';
+
+    try {
+      const regime = await computeIranMarketRegime({
+        marketCalendar,
+        tsetmc,
+        externalFeeds,
+        profile: requestedProfile as RegimeCalibrationProfile,
+        forceRefresh,
+      });
+
+      const history = regimeHistoryStore.recordSnapshot(regime);
+
+      return res.json({
+        ...regime,
+        history_transitions: history.transitions,
+      });
+    } catch (err) {
+      console.error('[SahamYar Market Regime Error]', err);
+      return res.status(502).json({
+        detail: 'دریافت و محاسبه وضعیت رژیم بازار فعلاً امکان‌پذیر نیست.',
+      });
+    }
+  });
+
+  // Market regime history
+  app.get('/api/v1/market/regime/history', (req: Request, res: Response) => {
+    const rawLimit = req.query.limit;
+    const limit = rawLimit === undefined ? 20 :
+      typeof rawLimit === 'string' && /^\d+$/.test(rawLimit)
+        ? Number(rawLimit)
+        : NaN;
+
+    if (!Number.isInteger(limit) || limit < 1 || limit > 120) {
+      return res.status(400).json({
+        detail: 'محدوده تاریخچه باید عددی بین ۱ تا ۱۲۰ باشد.',
+      });
+    }
+
+    return res.json({
+      ...regimeHistoryStore.getHistory(limit),
+      retrieved_at: new Date().toISOString(),
+    });
+  });
+
+  // Market regime historical backtest
+  app.get('/api/v1/market/regime/backtest', async (req: Request, res: Response) => {
+    const rawDays = req.query.days;
+    const days = rawDays === undefined ? 365 :
+      typeof rawDays === 'string' && /^\d+$/.test(rawDays)
+        ? Number(rawDays)
+        : NaN;
+
+    if (!Number.isInteger(days) || days < 30 || days > 1000) {
+      return res.status(400).json({
+        detail: 'بازه بک‌تست باید عددی بین ۳۰ تا ۱۰۰۰ روز باشد.',
+      });
+    }
+
+    try {
+      const result = await runMarketRegimeBacktest(tsetmc, days);
+      return res.json(result);
+    } catch (err) {
+      console.error('[SahamYar Regime Backtest Error]', err);
+      return res.status(502).json({
+        detail: 'دریافت داده‌های تاریخی برای بک‌تست فعلاً امکان‌پذیر نیست.',
+      });
+    }
   });
 
   // Overall Tehran market status & Jalali calendar
@@ -91,6 +188,21 @@ async function startServer() {
     try {
       const overview = await tsetmc.getMarketOverview();
       res.json(overview);
+    } catch (err) {
+      handleProviderError(res, err, 'unavailable');
+    }
+  });
+
+  // TSETMC market observer messages
+  app.get('/api/v1/market/messages', async (_req: Request, res: Response) => {
+    try {
+      const items = await tsetmc.getMarketObserverMessages();
+      res.json({
+        source: 'TSETMC',
+        count: items.length,
+        items,
+        retrieved_at: new Date().toISOString(),
+      });
     } catch (err) {
       handleProviderError(res, err, 'unavailable');
     }
@@ -273,9 +385,85 @@ async function startServer() {
 
       const history = await tsetmc.getDailyPrices(insCode, count);
       const analysis = computeStockAnalysis(insCode, history);
-      res.json(analysis);
+
+      const lastPrice =
+        [...history].reverse().find((row) =>
+          typeof row.closing_price === 'number' &&
+          Number.isFinite(row.closing_price) &&
+          row.closing_price > 0
+        )?.closing_price ?? null;
+
+      let fundamentalLayer;
+      try {
+        const codalRecord = codalService.getLatestCachedReport(insCode);
+        const fundamentalResult = computeFundamentalAnalysis({
+          instrument,
+          lastPrice,
+          codalRecord,
+        });
+        fundamentalLayer = {
+          status: fundamentalResult.status,
+          source: fundamentalResult.source,
+          retrieved_at: fundamentalResult.retrieved_at,
+          data: fundamentalResult,
+          message: fundamentalResult.message,
+        };
+      } catch {
+        console.warn("[stock-analysis] Fundamental analysis could not be computed");
+        fundamentalLayer = {
+          status: 'UNAVAILABLE',
+          source: null,
+          retrieved_at: new Date().toISOString(),
+          data: null,
+          message: 'محاسبه تحلیل بنیادی به‌دلیل خطای داخلی ممکن نشد.',
+        };
+      }
+
+      const analysisWithFundamental = {
+        ...analysis,
+        layers: {
+          ...analysis.layers,
+          stock: {
+            ...analysis.layers.stock,
+            fundamental: fundamentalLayer,
+          },
+        },
+      };
+
+      try {
+        const externalBundle = await externalFeeds.getBundle();
+        const externalLayers = buildStockExternalLayers(externalBundle, category);
+        return res.json({
+          ...analysisWithFundamental,
+          layers: { ...analysisWithFundamental.layers, ...externalLayers },
+        });
+      } catch {
+        console.warn("[stock-analysis] External market layers could not be loaded");
+        return res.json(analysisWithFundamental);
+      }
     } catch (err) {
       handleProviderError(res, err);
+    }
+  });
+
+  // TSETMC instrument observer messages
+  app.get('/api/v1/stocks/:ins_code/messages', async (req: Request, res: Response) => {
+    const insCode = String(req.params.ins_code ?? '');
+    if (!isValidInsCode(insCode)) {
+      return res.status(400).json({ detail: 'کد نماد باید شامل ۵ تا ۳۰ رقم باشد.' });
+    }
+
+    try {
+      const items = await tsetmc.getSymbolObserverMessages(insCode);
+      res.json({
+        source: 'TSETMC',
+        ins_code: insCode,
+        count: items.length,
+        items,
+        retrieved_at: new Date().toISOString(),
+      });
+    } catch (err) {
+      handleProviderError(res, err, 'unavailable');
     }
   });
 
@@ -355,6 +543,7 @@ async function startServer() {
           throw new ProviderSchemaError('TSETMC did not provide a symbol for Codal lookup.');
         }
         const result = await codalService.getFinancialReport(
+          insCode,
           info.symbol,
           tracingNo,
           Number(rawPage),
@@ -371,10 +560,272 @@ async function startServer() {
             data_status: 'not_found',
           });
         }
+        if (err instanceof CodalRateLimited) {
+          console.warn('[SahamYar] Codal rate limit reached (HTTP 429).');
+          if (err.retryAfter) {
+            res.setHeader('Retry-After', err.retryAfter);
+          }
+          return res.status(429).json({
+            detail: 'کدال موقتاً تعداد درخواست‌ها را محدود کرده است. لطفاً کمی صبر کنید و دوباره تلاش کنید.',
+            data_status: 'rate_limited',
+            retry_after: err.retryAfter,
+          });
+        }
+        if (err instanceof CodalVerificationRequired) {
+          console.warn('[SahamYar] Codal requires human verification.');
+          return res.status(503).json({
+            detail:
+              'کدال برای نمایش این گزارش تأیید انسانی می‌خواهد. گزارش را پس از دریافت در مرورگر، از مسیر ورود دستی HTML وارد کنید.',
+            data_status: 'verification_required',
+          });
+        }
         handleProviderError(res, err, 'unavailable');
       }
     },
   );
+
+
+// Fundamental analysis based on TSETMC and cached Codal reports.
+app.get('/api/v1/stocks/:ins_code/fundamentals', async (req, res) => {
+  const insCode = String(req.params.ins_code ?? '');
+
+  if (!/^[0-9]{5,30}$/.test(insCode)) {
+    return res.status(400).json({
+      error: 'invalid_ins_code',
+      message: 'کد نماد معتبر نیست.',
+    });
+  }
+
+  const tracingNo =
+    typeof req.query.tracing_no === 'string'
+      ? req.query.tracing_no
+      : undefined;
+
+  if (tracingNo && !/^[0-9]{1,30}$/.test(tracingNo)) {
+    return res.status(400).json({
+      error: 'invalid_tracing_no',
+      message: 'شناسه گزارش مالی معتبر نیست.',
+    });
+  }
+
+  try {
+    const instrument = await tsetmc.getInstrumentInfo(insCode);
+
+    if (!instrument) {
+      return res.status(404).json({
+        error: 'instrument_not_found',
+        message: 'اطلاعات نماد در دسترس نیست.',
+      });
+    }
+
+    const codalRecord = tracingNo
+      ? codalService.getCachedReport(insCode, tracingNo)
+      : codalService.getLatestCachedReport(insCode);
+
+    if (tracingNo && !codalRecord) {
+      return res.status(404).json({
+        error: 'financial_report_not_found',
+        message: 'گزارش مالی در حافظه سهام‌یار پیدا نشد.',
+      });
+    }
+
+    let lastPrice: number | null = null;
+
+    try {
+      const priceResult = await priceService.getPrice(insCode, {
+        priority: 'background',
+      });
+
+      const candidate = priceResult?.item?.last_price;
+
+      if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+        lastPrice = candidate;
+      }
+    } catch (priceError) {
+      console.warn('[Fundamentals] Price data unavailable:', priceError);
+    }
+
+    const analysis = computeFundamentalAnalysis({
+      instrument,
+      lastPrice,
+      codalRecord,
+    });
+
+    const cachedReports = codalService.listCachedReports(insCode).map(
+      (report) => ({
+        tracing_no: report.tracing_no,
+        title: report.title,
+        published_at: report.published_at,
+        origin: report.origin,
+        saved_at: report.saved_at,
+        unit: report.report.unit,
+      }),
+    );
+
+    return res.json({
+      ins_code: insCode,
+      symbol: instrument.symbol ?? null,
+      name: instrument.name ?? null,
+      ...analysis,
+      cached_reports: cachedReports,
+    });
+  } catch (error) {
+    console.error('[Fundamentals] Request failed:', error);
+    return handleProviderError(res, error);
+  }
+});
+
+// Import a user-provided Codal HTML financial report.
+app.post('/api/v1/stocks/:ins_code/financial-reports/import-html', async (req, res) => {
+  const insCode = String(req.params.ins_code ?? '');
+
+  if (!/^[0-9]{5,30}$/.test(insCode)) {
+    return res.status(400).json({
+      error: 'invalid_ins_code',
+      message: 'کد نماد معتبر نیست.',
+    });
+  }
+
+  const body = req.body;
+
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return res.status(400).json({
+      error: 'invalid_body',
+      message: 'اطلاعات ارسالی معتبر نیست.',
+    });
+  }
+
+  if (typeof body.html !== 'string' || !body.html.trim()) {
+    return res.status(400).json({
+      error: 'invalid_html',
+      message: 'محتوای HTML گزارش ارسال نشده است.',
+    });
+  }
+
+  if (Buffer.byteLength(body.html, 'utf8') > 12 * 1024 * 1024) {
+    return res.status(413).json({
+      error: 'report_too_large',
+      message: 'حجم فایل گزارش نباید بیشتر از ۱۲ مگابایت باشد.',
+    });
+  }
+
+  if (
+    body.title !== undefined &&
+    (typeof body.title !== 'string' || body.title.length > 200)
+  ) {
+    return res.status(400).json({
+      error: 'invalid_title',
+      message: 'عنوان گزارش معتبر نیست.',
+    });
+  }
+
+  try {
+    const instrument = await tsetmc.getInstrumentInfo(insCode);
+
+    if (!instrument?.symbol) {
+      return res.status(404).json({
+        error: 'instrument_not_found',
+        message: 'نماد موردنظر در اطلاعات بازار پیدا نشد.',
+      });
+    }
+
+    const imported = await codalService.importOfflineHtmlReport(
+      insCode,
+      instrument.symbol,
+      body.html,
+      null,
+      body.title ?? null,
+    );
+
+    return res.status(201).json({
+      ...imported,
+      ins_code: insCode,
+      retrieved_at: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error('[Codal HTML Import] Request failed:', error);
+
+    if (error instanceof ProviderSchemaError) {
+      return res.status(400).json({
+        error: 'invalid_report',
+        message: error.message,
+      });
+    }
+
+    return handleProviderError(res, error);
+  }
+});
+
+
+// AI-powered announcement and observer-message impact analysis
+  app.post('/api/v1/stocks/:ins_code/announcement-impact', async (req: Request, res: Response) => {
+    const insCode = String(req.params.ins_code ?? '');
+    if (!isValidInsCode(insCode)) {
+      return res.status(400).json({ detail: 'کد نماد معتبر نیست.' });
+    }
+
+    const body = req.body as Record<string, unknown> | undefined;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return res.status(400).json({ detail: 'ساختار اطلاعات ارسالی معتبر نیست.' });
+    }
+
+    const observerMessages = Array.isArray(body.observer_messages)
+      ? body.observer_messages
+          .filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+          )
+          .filter((item) => typeof item.title === 'string')
+          .slice(0, 8)
+          .map((item) => ({
+            title: (item.title as string).slice(0, 500),
+            description: typeof item.description === 'string'
+              ? item.description.slice(0, 3000)
+              : '',
+            date: typeof item.date === 'number' && Number.isFinite(item.date)
+              ? item.date
+              : null,
+          }))
+      : [];
+
+    const codalLetters = Array.isArray(body.codal_letters)
+      ? body.codal_letters
+          .filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+          )
+          .slice(0, 8)
+          .map((item) => ({
+            title: typeof item.title === 'string' ? item.title.slice(0, 500) : null,
+            letter_code: typeof item.letter_code === 'string'
+              ? item.letter_code.slice(0, 100)
+              : null,
+            published_at: typeof item.published_at === 'string'
+              ? item.published_at.slice(0, 100)
+              : null,
+          }))
+      : [];
+
+    try {
+      const report = await analyzeAnnouncementsImpact({
+        ins_code: insCode,
+        symbol: typeof body.symbol === 'string' ? body.symbol.slice(0, 100) : null,
+        name: typeof body.name === 'string' ? body.name.slice(0, 200) : null,
+        observer_messages: observerMessages,
+        codal_letters: codalLetters,
+      });
+
+      return res.json(report);
+    } catch (err) {
+      if (err instanceof AiServiceError) {
+        return res.status(err.statusCode).json({ detail: err.message });
+      }
+      console.error('[SahamYar Announcement Impact Route Error]', err);
+      return res.status(500).json({
+        detail: 'خطای داخلی سرور در تحلیل اطلاعیه‌ها.',
+      });
+    }
+  });
 
   // AI-powered short-term technical analysis report
   app.post('/api/v1/stocks/:ins_code/ai-technical-report', async (req: Request, res: Response) => {

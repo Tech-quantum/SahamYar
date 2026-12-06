@@ -1,8 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, Search } from 'lucide-react';
 import { sahamyarApi } from '../services/api';
-import { StockSearchItem, WatchlistEntry } from '../types/market';
+import {
+  MarketRegimeResponse,
+  MarketScenarioSummaryRequest,
+  MarketScenarioSummaryResponse,
+  RegimeBacktestResponse,
+  RegimeCalibrationProfile,
+  RegimeHistoryResponse,
+  StockAnalysisResponse,
+  StockSearchItem,
+  WatchlistEntry,
+} from '../types/market';
+import { buildMarketRegimeAiContext } from '../services/api';
 import { StockDetailPanel } from './StockDetailPanel';
+import { MarketRegimeDashboard } from './MarketRegimeDashboard';
 
 interface AnalysisHubViewProps {
   selectedInsCode: string;
@@ -31,6 +43,195 @@ export const AnalysisHubView: React.FC<AnalysisHubViewProps> = ({
   const [quickQuery, setQuickQuery] = useState('');
   const [suggestions, setSuggestions] = useState<StockSearchItem[]>([]);
   const [searching, setSearching] = useState(false);
+
+  const [regime, setRegime] = useState<MarketRegimeResponse | null>(null);
+  const [regimeLoading, setRegimeLoading] = useState(true);
+  const [regimeError, setRegimeError] = useState<string | null>(null);
+  const [regimeProfile, setRegimeProfile] =
+    useState<RegimeCalibrationProfile>('standard');
+  const [regimeHistory, setRegimeHistory] =
+    useState<RegimeHistoryResponse | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const scenarioControllerRef = useRef<AbortController | null>(null);
+  const [regimeBacktest, setRegimeBacktest] =
+    useState<RegimeBacktestResponse | null>(null);
+  const [backtestLoading, setBacktestLoading] = useState(true);
+  const [backtestError, setBacktestError] = useState<string | null>(null);
+  const [backtestDays, setBacktestDays] = useState(365);
+
+  const [symbolAnalysis, setSymbolAnalysis] =
+    useState<StockAnalysisResponse | null>(null);
+  const [symbolAnalysisLoading, setSymbolAnalysisLoading] = useState(true);
+  const [symbolAnalysisError, setSymbolAnalysisError] =
+    useState<string | null>(null);
+
+  const [marketScenarioReport, setMarketScenarioReport] =
+    useState<MarketScenarioSummaryResponse | null>(null);
+  const [marketScenarioLoading, setMarketScenarioLoading] = useState(false);
+  const [marketScenarioError, setMarketScenarioError] =
+    useState<string | null>(null);
+
+  const handleSymbolAnalysisState = useCallback((
+    analysis: StockAnalysisResponse | null,
+    loading: boolean,
+    error: string | null,
+  ) => {
+    setSymbolAnalysis(analysis);
+    setSymbolAnalysisLoading(loading);
+    setSymbolAnalysisError(error);
+  }, []);
+
+  const fetchRegimeHistory = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const result = await sahamyarApi.getRegimeHistory(20, signal);
+      if (!signal?.aborted) {
+        setRegimeHistory(result);
+        setHistoryError(null);
+      }
+    } catch (error) {
+      if (!signal?.aborted) {
+        setRegimeHistory(null);
+        setHistoryError(
+          (error as Error).message || 'دریافت تاریخچه تغییرات رژیم ناموفق بود.',
+        );
+      }
+    }
+  }, []);
+
+  const fetchRegime = useCallback(async (
+    forceRefresh = false,
+    signal?: AbortSignal,
+  ) => {
+    setRegimeLoading(true);
+    setRegimeError(null);
+    try {
+      const result = await sahamyarApi.getMarketRegime(
+        forceRefresh,
+        regimeProfile,
+        signal,
+      );
+      if (!signal?.aborted) {
+        setRegime(result);
+        void fetchRegimeHistory(signal);
+      }
+    } catch (error) {
+      if (!signal?.aborted) {
+        setRegimeError(
+          (error as Error).message || 'دریافت وضعیت کلان بازار ناموفق بود.',
+        );
+      }
+    } finally {
+      if (!signal?.aborted) setRegimeLoading(false);
+    }
+  }, [regimeProfile, fetchRegimeHistory]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchRegime(false, controller.signal);
+    return () => controller.abort();
+  }, [fetchRegime]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setBacktestLoading(true);
+    setBacktestError(null);
+    sahamyarApi.getRegimeBacktest(backtestDays, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setRegimeBacktest(result);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          setBacktestError(
+            (error as Error).message || 'دریافت آزمون گذشته‌نگر ناموفق بود.',
+          );
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBacktestLoading(false);
+      });
+    return () => controller.abort();
+  }, [backtestDays]);
+
+  useEffect(() => {
+    scenarioControllerRef.current?.abort();
+    scenarioControllerRef.current = null;
+    setMarketScenarioReport(null);
+    setMarketScenarioError(null);
+    setMarketScenarioLoading(false);
+
+    return () => {
+      scenarioControllerRef.current?.abort();
+    };
+  }, [selectedInsCode]);
+
+  const generateMarketScenario = useCallback(async () => {
+    if (!regime) return;
+
+    scenarioControllerRef.current?.abort();
+    const controller = new AbortController();
+    scenarioControllerRef.current = controller;
+    setMarketScenarioLoading(true);
+    setMarketScenarioError(null);
+
+    const sectorImpacts = regime.composite.sector_impacts;
+    const backtestMetrics = regimeBacktest?.error_metrics;
+
+    const payload: MarketScenarioSummaryRequest = {
+      regime: {
+        ...buildMarketRegimeAiContext(regime),
+        available_axes_count: regime.composite.available_axes_count,
+        partial_axes_count: regime.composite.partial_axes_count,
+        insufficient_axes_count: regime.composite.insufficient_axes_count,
+        resilient_sectors: sectorImpacts.resilient_sectors,
+        vulnerable_sectors: sectorImpacts.vulnerable_sectors,
+        daily_watch_variables: sectorImpacts.daily_watch_variables,
+        existing_scenarios: regime.composite.scenarios,
+      },
+      backtest_summary: regimeBacktest
+        ? {
+            sample_days: regimeBacktest.sample_days,
+            false_alarm_rate_pct: backtestMetrics?.false_alarm_rate_pct ?? null,
+            missed_shock_rate_pct: backtestMetrics?.missed_shock_rate_pct ?? null,
+            average_regime_duration_days:
+              regimeBacktest.average_regime_duration_days,
+          }
+        : null,
+      active_symbol: symbolAnalysis
+        ? {
+            ins_code: symbolAnalysis.ins_code,
+            symbol:
+              watchlist.find((item) => item.insCode === selectedInsCode)?.symbol ??
+              DEFAULT_SYMBOLS.find((item) => item.insCode === selectedInsCode)?.symbol ??
+              null,
+            sector:
+              symbolAnalysis.market_regime_context?.sector_sensitivity.sector ?? null,
+            analysis_status: symbolAnalysis.analysis_status,
+            recommendation_action: symbolAnalysis.recommendation.action,
+          }
+        : null,
+    };
+
+    try {
+      const result = await sahamyarApi.generateMarketScenarioSummary(
+        payload,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) setMarketScenarioReport(result);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setMarketScenarioError(
+          (error as Error).message || 'تولید گزارش سناریوی بازار ناموفق بود.',
+        );
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setMarketScenarioLoading(false);
+        if (scenarioControllerRef.current === controller) {
+          scenarioControllerRef.current = null;
+        }
+      }
+    }
+  }, [regime, regimeBacktest, symbolAnalysis, watchlist, selectedInsCode]);
 
   useEffect(() => {
     const trimmed = quickQuery.trim();
@@ -149,10 +350,39 @@ export const AnalysisHubView: React.FC<AnalysisHubViewProps> = ({
         </div>
       </div>
 
+      <MarketRegimeDashboard
+        regime={regime}
+        regimeLoading={regimeLoading}
+        regimeError={regimeError}
+        onRefreshRegime={() => void fetchRegime(true)}
+        regimeProfile={regimeProfile}
+        onChangeRegimeProfile={setRegimeProfile}
+        regimeHistory={regimeHistory}
+        historyError={historyError}
+        regimeBacktest={regimeBacktest}
+        backtestLoading={backtestLoading}
+        backtestError={backtestError}
+        backtestDays={backtestDays}
+        onChangeBacktestDays={setBacktestDays}
+        symbolAnalysis={symbolAnalysis}
+        symbolAnalysisLoading={symbolAnalysisLoading}
+        symbolAnalysisError={symbolAnalysisError}
+        selectedSymbolLabel={
+          watchlist.find((item) => item.insCode === selectedInsCode)?.symbol ??
+          DEFAULT_SYMBOLS.find((item) => item.insCode === selectedInsCode)?.symbol ??
+          selectedInsCode
+        }
+        marketScenarioReport={marketScenarioReport}
+        marketScenarioLoading={marketScenarioLoading}
+        marketScenarioError={marketScenarioError}
+        onGenerateMarketScenario={() => void generateMarketScenario()}
+      />
+
       <StockDetailPanel
         insCode={selectedInsCode}
         isWatched={watchlistIds.has(selectedInsCode)}
         onToggleWatch={onToggleWatch}
+        onAnalysisStateChange={handleSymbolAnalysisState}
       />
     </div>
   );

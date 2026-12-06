@@ -10,6 +10,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { sahamyarApi } from '../services/api';
+import { showSnackbar } from './GlobalSnackbar';
 import {
   AiTechnicalReportResponse,
   StockAnalysisResponse,
@@ -60,6 +61,7 @@ export const AiTechnicalWidget: React.FC<AiTechnicalWidgetProps> = ({
 
     setLoading(true);
     setError(null);
+    showSnackbar('در حال آماده‌سازی درخواست تحلیل هوشمند...', 'info');
 
     const recentCandles = (history?.items ?? [])
       .filter((it) => it.date && (it.closing_price ?? 0) > 0)
@@ -102,10 +104,13 @@ export const AiTechnicalWidget: React.FC<AiTechnicalWidgetProps> = ({
       );
       if (!controller.signal.aborted) {
         setReport(res);
+        showSnackbar(`گزارش با ${res.provider} (${res.model}) با موفقیت تولید شد.`, 'success');
       }
     } catch (err) {
       if (controller.signal.aborted || (err as Error).name === 'AbortError') return;
-      setError((err as Error).message || 'خطا در تولید گزارش هوشمند.');
+      const message = (err as Error).message || 'خطا در تولید گزارش هوشمند.';
+      setError(message);
+      showSnackbar(message, 'error');
     } finally {
       if (!controller.signal.aborted) {
         setLoading(false);
@@ -216,6 +221,11 @@ export const AiTechnicalWidget: React.FC<AiTechnicalWidgetProps> = ({
             </span>
           </div>
 
+          <div className="rounded-lg border border-white/5 bg-[#20242A] px-3 py-2 text-[11px] text-[#A6ABB3]">
+            ارائه‌دهنده هوش مصنوعی: <strong className="text-[#FF8A00]">{report.provider}</strong>
+            <span className="mx-2 text-[#555B65]">|</span>
+            مدل: <strong className="text-[#F5F5F5]">{report.model}</strong>
+          </div>
           <div className="rounded-xl bg-[#17191D] p-4 text-sm leading-7 text-[#F5F5F5] border border-white/5">
             {report.summary}
           </div>

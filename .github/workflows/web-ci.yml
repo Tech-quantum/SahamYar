@@ -1,0 +1,43 @@
+name: SahamYar Web CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Web TypeScript, Tests and Build
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: web
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript check
+        run: npm exec --yes --package=typescript@5.9.3 -- tsc --noEmit
+
+      - name: Run tests
+        run: ./node_modules/.bin/tsx --test tests/*.test.ts
+
+      - name: Production build
+        run: npm run build

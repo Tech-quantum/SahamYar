@@ -8,6 +8,7 @@ import { SystemStatusView } from './components/SystemStatusView';
 import { WatchlistView } from './components/WatchlistView';
 import { formatMarketPhaseLabel, sahamyarApi } from './services/api';
 import { MarketOverviewResponse, MarketStatusResponse, WatchlistEntry } from './types/market';
+import { GlobalSnackbar } from './components/GlobalSnackbar';
 
 type TabKey = 'home' | 'market' | 'analysis' | 'watchlist' | 'more';
 
@@ -127,6 +128,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#17191D] text-[#F5F5F5] pb-20 md:pb-8">
+      <GlobalSnackbar />
       {/* Top Bar */}
       <header className="sticky top-0 z-40 border-b border-white/5 bg-[#17191D]/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
