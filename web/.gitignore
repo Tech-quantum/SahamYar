@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Locally cached Codal financial reports
+server/data/codal_cache/
+
+# Locally generated market regime history
+server/data/regime_history.json

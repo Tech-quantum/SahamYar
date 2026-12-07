@@ -44,6 +44,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onGoToMarket,
 }) => {
   const isOpen = marketStatus?.market.status === 'open';
+  const marketPhase = marketStatus?.market.phase;
+  const marketStatusLabel = !marketStatus
+    ? 'در حال بررسی...'
+    : marketStatus.market.status === 'unknown'
+      ? 'وضعیت بازار نامشخص'
+      : marketPhase === 'pre_open'
+        ? 'پیش‌گشایش • معاملات هنوز آغاز نشده'
+        : marketPhase === 'continuous'
+          ? 'بازار باز است • معاملات پیوسته'
+          : marketPhase === 'post_market'
+            ? 'پس از بازار • معاملات پیوسته پایان یافته'
+            : marketStatus.market.is_trading_day
+              ? 'روز معاملاتی • خارج از ساعات بازار'
+              : 'روز غیرمعاملاتی / تعطیل';
   const bourseOverall = marketOverview?.bourse.overall_index ?? null;
   const bourseEqual = marketOverview?.bourse.equal_weight_index ?? null;
   const faraOverall = marketOverview?.farabourse.overall_index ?? null;
@@ -70,7 +84,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="flex items-center gap-2">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-                !marketStatus
+                !marketStatus || marketStatus.market.status === 'unknown'
                   ? 'bg-white/10 text-[#A6ABB3]'
                   : isOpen
                     ? 'bg-[#16C784]/15 text-[#16C784]'
@@ -79,14 +93,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
             >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  !marketStatus ? 'bg-[#A6ABB3]' : isOpen ? 'bg-[#16C784]' : 'bg-[#FF8A00]'
+                  !marketStatus || marketStatus.market.status === 'unknown'
+                    ? 'bg-[#A6ABB3]'
+                    : isOpen
+                      ? 'bg-[#16C784]'
+                      : 'bg-[#FF8A00]'
                 }`}
               />
-              {marketStatus
-                ? `${isOpen ? 'بازار باز است' : 'بازار بسته است'} • ${formatMarketPhaseLabel(
-                    marketStatus.market.phase,
-                  )}`
-                : 'در حال بررسی...'}
+              {marketStatusLabel}
             </span>
           </div>
         </div>
@@ -113,8 +127,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="mt-1.5 text-base font-bold text-[#F5F5F5]" dir="ltr">
               {tehranTimeShort}
             </div>
-            <div className="mt-0.5 text-[11px] text-[#A6ABB3]">
-              ساعت پیوسته: ۰۹:۰۰ تا ۱۲:۳۰
+            <div className="mt-1 text-[10px] leading-5 text-[#A6ABB3]">
+              <div>پیش‌گشایش: ۰۸:۴۵ تا ۰۹:۰۰</div>
+              <div>معاملات پیوسته: ۰۹:۰۰ تا ۱۲:۳۰</div>
+              <div>پس از بازار: ۱۲:۳۰ تا ۱۳:۰۰</div>
             </div>
           </div>
 
@@ -180,7 +196,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <PriceChart
           title="روند تاریخی شاخص کل بورس تهران"
           unit="واحد"
-          points={marketOverview.overall_index_history}
+          points={marketOverview.overall_index_history.slice(-365)}
           showMovingAverages={false}
         />
       )}
