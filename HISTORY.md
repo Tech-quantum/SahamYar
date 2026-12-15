@@ -108,3 +108,61 @@ Items that remain incomplete and must not yet be treated as complete:
 - Make unsupported capabilities explicit.
 - Verify current source and tests before claiming implementation status.
 - Keep documentation synchronized with the code and clearly date verification.
+
+## 2026-12-14 to 2026-12-15 - Market regime, AI provider audit and Termux synchronization review
+
+### Six-axis Iranian market regime
+- Reviewed the six independent axes:
+  stock_regime, geopolitical, market_operations, macro_economy,
+  liquidity_flow and sectors_parallel.
+- Reviewed the regime, history, backtest and AI-summary API routes
+  and their frontend integration.
+- Confirmed that the main regime dashboard receives its data through
+  the parent view; the dashboard itself is not the data-fetching layer.
+- Identified remaining UI work: independently expose FX, commodities
+  and macro-inflation data statuses, and clearly mark stale data after
+  refresh failures.
+- Runtime samples showed partial data availability. These samples do
+  not establish complete source coverage or statistical validity.
+
+### AI services and provider
+- Reviewed aiAnalysis.ts, announcementAnalysis.ts, aiProvider.ts
+  and the related server routes and frontend callers.
+- Confirmed Gemini as the primary provider and OpenRouter as the
+  configured fallback. No automatic billing or provider upgrade was
+  authorized.
+- Added dependency injection for isolated provider testing.
+- Added tests/aiProvider.test.ts and ran:
+  npx tsx --test tests/aiProvider.test.ts
+  Result: 8 tests passed, 0 failed. Tests used mocks and did not
+  consume real API credits.
+- Covered provider selection, fallback, missing keys, JSON validation,
+  HTTP errors, timeout/abort behavior and secret-safe error logging.
+- A live Gemini diagnostic returned HTTP 403. Its exact cause was not
+  established; this result does not prove that the API key or model
+  identifier is invalid.
+- TypeScript checking could not be completed in the Termux environment
+  because the platform-specific TypeScript package was unavailable.
+  This is an environment limitation, not a confirmed source-code error.
+
+### Incomplete integration identified
+- SmartPredictView requests the timing-prediction endpoint, but no
+  matching backend route was found during the audit.
+- This frontend/backend path is not verified end-to-end and must not
+  be described as a completed integration.
+- AI route existence and successful mocked provider tests do not
+  establish successful live provider access.
+
+### Repository and documentation review
+- Local repository: ~/SahamYar/merge-candidate
+- Local branch at review: feature/sahamyar-core
+- Local HEAD at review: ad56583
+- GitHub main baseline: 1263a6d
+- The local baseline tree matched origin/main before the current
+  uncommitted local work.
+- The old feature branch upstream was no longer present after fetch.
+- Local modifications, untracked files and backup files were preserved.
+- No application deployment, commit or push was performed as part
+  of this review.
+- Documentation updates are being handled separately and their
+  original versions are preserved in documentation-backup-2026-12-15.

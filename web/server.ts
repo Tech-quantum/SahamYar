@@ -3,8 +3,8 @@ import express, { Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { computeFundamentalAnalysis } from './server/fundamentals';
-import { AiServiceError, generateShortTermTechnicalReport } from './server/aiAnalysis';
+import { computeFundamentalAnalysis, type FundamentalAnalysisResult } from './server/fundamentals';
+import { AiServiceError, generateShortTermTechnicalReport, generateMarketScenarioSummary } from './server/aiAnalysis';
 import { analyzeAnnouncementsImpact } from './server/announcementAnalysis';
 import {
   CodalService,
@@ -15,9 +15,9 @@ import {
 import { computeStockAnalysis } from './server/indicators';
 import { MarketCalendarService } from './server/marketCalendar';
 import { PriceDataService } from './server/priceService';
-import { ProviderSchemaError, ProviderUnavailable, TsetmcClient } from './server/tsetmc';
+import { type BestLimitLevel, type ClientTypeItem, ProviderSchemaError, ProviderUnavailable, TsetmcClient } from './server/tsetmc';
 import { ExternalFeedsService } from './server/externalFeeds';
-import { buildStockExternalLayers, computeIranMarketRegime } from './server/marketRegime';
+import { buildConditionalRecommendation, buildStockExternalLayers, buildSymbolMacroImpactProfile, computeIranMarketRegime } from './server/marketRegime';
 import { runMarketRegimeBacktest, RegimeCalibrationProfile } from './server/regimeBacktest';
 import { RegimeHistoryStore } from './server/regimeHistoryStore';
 
@@ -393,10 +393,11 @@ async function startServer() {
           row.closing_price > 0
         )?.closing_price ?? null;
 
+      let fundamentalResult: FundamentalAnalysisResult | null = null;
       let fundamentalLayer;
       try {
         const codalRecord = codalService.getLatestCachedReport(insCode);
-        const fundamentalResult = computeFundamentalAnalysis({
+        fundamentalResult = computeFundamentalAnalysis({
           instrument,
           lastPrice,
           codalRecord,
@@ -433,8 +434,69 @@ async function startServer() {
       try {
         const externalBundle = await externalFeeds.getBundle();
         const externalLayers = buildStockExternalLayers(externalBundle, category);
+
+        const [clientTypeResult, bestLimitsResult] = await Promise.allSettled([
+          tsetmc.getSymbolClientType(insCode),
+          tsetmc.getSymbolBestLimits(insCode),
+        ]);
+        const symbolClientType: ClientTypeItem | null =
+          clientTypeResult.status === 'fulfilled' ? clientTypeResult.value : null;
+        const bestLimits: BestLimitLevel[] =
+          bestLimitsResult.status === 'fulfilled' ? bestLimitsResult.value : [];
+
+        const sectorSensitivity = buildSymbolMacroImpactProfile({
+          sectorName: instrument.sector,
+          externalBundle,
+          fundamentalResult,
+          symbolClientType,
+          bestLimits,
+          lastPrice,
+        });
+
+        const marketStatus = marketCalendar.getStatus({
+          market: instrument.market ?? undefined,
+          symbol: instrument.symbol ?? undefined,
+        });
+        const isTradingDay = marketStatus.calendar_available
+          ? marketStatus.is_trading_day
+          : null;
+
+        const phaseLabels: Record<string, string> = {
+          pre_open: 'پیش‌گشایش',
+          continuous: 'معاملات پیوسته',
+          post_market: 'پس از بازار',
+          closed: 'بسته',
+        };
+        const operationalStatus = !marketStatus.calendar_available
+          ? 'تقویم معاملاتی نامشخص؛ وضعیت تعطیلی قابل تأیید نیست.'
+          : isTradingDay
+            ? `روز معاملاتی؛ ${phaseLabels[marketStatus.phase] ?? marketStatus.phase}`
+            : `روز غیرمعاملاتی؛ ${phaseLabels[marketStatus.phase] ?? 'بسته'}`;
+
+        const conditionalRecommendation = buildConditionalRecommendation({
+          instrumentCategory: category,
+          instrumentCategoryLabel: instrument.instrument_category_label,
+          techOk: analysis.layers.stock.technical.status === 'AVAILABLE',
+          fundStatus: fundamentalResult?.status ?? 'UNAVAILABLE',
+          isTradingDay,
+          operationalSummary: operationalStatus,
+          sectorSensitivity,
+        });
+
         return res.json({
           ...analysisWithFundamental,
+          recommendation: {
+            ...analysisWithFundamental.recommendation,
+            horizon: conditionalRecommendation.horizon,
+            invalidation_condition: conditionalRecommendation.invalidation_condition,
+            risk_warning: conditionalRecommendation.risk_warning,
+          },
+          market_regime_context: {
+            operational_status: operationalStatus,
+            is_trading_day: isTradingDay,
+            sector_sensitivity: sectorSensitivity,
+            ceiling_note: conditionalRecommendation.risk_warning,
+          },
           layers: { ...analysisWithFundamental.layers, ...externalLayers },
         });
       } catch {
@@ -756,6 +818,45 @@ app.post('/api/v1/stocks/:ins_code/financial-reports/import-html', async (req, r
   }
 });
 
+
+// AI-powered market scenario summary
+  app.post('/api/v1/market/regime/ai-summary', async (req: Request, res: Response) => {
+    const body = req.body as Record<string, unknown> | undefined;
+    const regime = body?.regime;
+
+    if (!body || typeof body !== 'object' || Array.isArray(body) ||
+        !regime || typeof regime !== 'object' || Array.isArray(regime)) {
+      return res.status(400).json({ detail: 'ساختار اطلاعات رژیم بازار معتبر نیست.' });
+    }
+
+    const data = regime as Record<string, unknown>;
+    const counts = [
+      data.available_axes_count,
+      data.partial_axes_count,
+      data.insufficient_axes_count,
+    ];
+
+    if (!Array.isArray(data.axes_summary) || data.axes_summary.length > 10 ||
+        counts.some((value) => typeof value !== 'number' || !Number.isInteger(value) || value < 0) ||
+        typeof data.macro_regime_label !== 'string' ||
+        typeof data.systematic_risk !== 'string' ||
+        typeof data.analysis_reliability !== 'string') {
+      return res.status(400).json({ detail: 'اطلاعات محورها یا وضعیت رژیم بازار ناقص یا نامعتبر است.' });
+    }
+
+    try {
+      const report = await generateMarketScenarioSummary(
+        body as unknown as Parameters<typeof generateMarketScenarioSummary>[0],
+      );
+      return res.json(report);
+    } catch (err) {
+      if (err instanceof AiServiceError) {
+        return res.status(err.statusCode).json({ detail: err.message });
+      }
+      console.error('[SahamYar Market Scenario Route Error]', err);
+      return res.status(500).json({ detail: 'خطای داخلی سرور در تولید گزارش سناریوی بازار.' });
+    }
+  });
 
 // AI-powered announcement and observer-message impact analysis
   app.post('/api/v1/stocks/:ins_code/announcement-impact', async (req: Request, res: Response) => {

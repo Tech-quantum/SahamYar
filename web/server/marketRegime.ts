@@ -1690,7 +1690,7 @@ export function buildConditionalRecommendation(params: {
   instrumentCategoryLabel: string;
   techOk: boolean;
   fundStatus: 'AVAILABLE' | 'PARTIAL' | 'UNAVAILABLE' | 'NOT_SUPPORTED';
-  isTradingDay: boolean;
+  isTradingDay: boolean | null;
   operationalSummary: string;
   sectorSensitivity: ReturnType<typeof buildSymbolMacroImpactProfile>;
 }): ConditionalRecommendation {
@@ -1726,9 +1726,11 @@ export function buildConditionalRecommendation(params: {
     };
   }
 
-  const horizon = !isTradingDay
+  const horizon = isTradingDay === false
     ? `موقوف تا بازگشایی بازار (${operationalSummary})`
-    : fundStatus === 'AVAILABLE'
+    : isTradingDay === null
+      ? 'وضعیت زمان‌بندی بازار نامشخص است؛ پس از تأیید تقویم، افق تحلیل مشخص می‌شود.'
+      : fundStatus === 'AVAILABLE'
       ? 'کوتاه‌مدت تا میان‌مدت (مشروط به هم‌راستایی جریان حقیقی و ثبات متغیرهای کلان)'
       : 'پایش کوتاه‌مدت (تا تکمیل صورت مالی کدال)';
 
@@ -1745,9 +1747,11 @@ export function buildConditionalRecommendation(params: {
 
   const invalidation_condition = `${flowNote}؛ و در سطح کلان: ${macroInvalidation}.`;
 
-  const risk_warning = !isTradingDay
+  const risk_warning = isTradingDay === false
     ? 'بازار در وضعیت غیرمعاملاتی/تعطیل قرار دارد؛ صدور سیگنال معامله فوری غیرمجاز است و کلیه داده‌ها مربوط به آخرین جلسه معاملاتی هستند.'
-    : 'مطابق قوانین سقف قطعیت مدل ۶ محوره ایران، به دلیل نبود فید رسمی نرخ بهره بین‌بانکی، تورم ماهانه جاری و تله‌متری امنیتی، دستور قطعی خرید/فروش صادر نمی‌شود؛ نبود داده رسمی به معنای ریسک پایین نیست.';
+    : isTradingDay === null
+      ? 'وضعیت تقویم معاملاتی قابل تأیید نیست؛ تعطیلی بازار فرض نمی‌شود و پیش از هر تصمیم، وضعیت رسمی بازار باید بررسی شود.'
+      : 'مطابق قوانین سقف قطعیت مدل ۶ محوره ایران، به دلیل نبود فید رسمی نرخ بهره بین‌بانکی، تورم ماهانه جاری و تله‌متری امنیتی، دستور قطعی خرید/فروش صادر نمی‌شود؛ نبود داده رسمی به معنای ریسک پایین نیست.';
 
   let reason: string;
   if (techOk && fundStatus === 'AVAILABLE') {

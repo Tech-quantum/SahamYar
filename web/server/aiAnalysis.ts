@@ -1,4 +1,5 @@
 import { generateStructuredAiResponse } from './aiProvider';
+import type { MarketScenarioSummaryRequest, MarketScenarioSummaryResponse } from '../src/types/market';
 
 export class AiServiceError extends Error {
   constructor(
@@ -193,6 +194,187 @@ export async function generateShortTermTechnicalReport(
         : 'این گزارش صرفاً تحلیل تکنیکال کوتاه‌مدت مبتنی بر داده‌های تاریخی است و جایگزین تصمیم‌گیری شخصی نیست.',
     provider: result.provider,
     model: result.model,
+    generated_at: new Date().toISOString(),
+  };
+}
+
+
+const MARKET_SCENARIO_SCHEMA = {
+  type: 'object',
+  properties: {
+    overall_stance: {
+      type: 'string',
+      enum: ['صعودی / مساعد', 'متعادل / انتخابی', 'پراحتیاط / نوسانی', 'تدافعی / پرریسک', 'نامشخص'],
+    },
+    horizon: { type: 'string' },
+    confidence_level: { type: 'string', enum: ['کم', 'متوسط', 'بالا'] },
+    executive_summary: { type: 'string' },
+    scenarios: {
+      type: 'object',
+      properties: {
+        base_case: { type: 'string' },
+        bullish_case: { type: 'string' },
+        bearish_case: { type: 'string' },
+      },
+      required: ['base_case', 'bullish_case', 'bearish_case'],
+    },
+    sector_rotation_takeaway: { type: 'string' },
+    key_triggers: { type: 'array', items: { type: 'string' } },
+    risk_note: { type: 'string' },
+  },
+  required: [
+    'overall_stance', 'horizon', 'confidence_level', 'executive_summary',
+    'scenarios', 'sector_rotation_takeaway', 'key_triggers', 'risk_note',
+  ],
+};
+
+const MARKET_STANCES: MarketScenarioSummaryResponse['overall_stance'][] = [
+  'صعودی / مساعد', 'متعادل / انتخابی', 'پراحتیاط / نوسانی',
+  'تدافعی / پرریسک', 'نامشخص',
+];
+
+function scenarioText(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value.trim()
+    ? value.trim().slice(0, 1800)
+    : fallback;
+}
+
+export async function generateMarketScenarioSummary(
+  input: MarketScenarioSummaryRequest,
+  generate = generateStructuredAiResponse,
+): Promise<MarketScenarioSummaryResponse> {
+  const availableAxes = input.regime.available_axes_count + input.regime.partial_axes_count;
+  const hasUsableAxes = availableAxes > 0;
+
+  if (!hasUsableAxes) {
+    return {
+      overall_stance: 'نامشخص',
+      horizon: 'غیرقابل تعیین؛ داده کافی وجود ندارد',
+      confidence_level: 'کم',
+      executive_summary: 'به دلیل نبود محورهای قابل استفاده، ارزیابی معتبر از وضعیت کلی بازار امکان‌پذیر نیست.',
+      scenarios: {
+        base_case: 'سناریوی پایه به دلیل نبود داده قابل تعیین نیست.',
+        bullish_case: 'سناریوی صعودی بدون شواهد کافی قابل ارزیابی نیست.',
+        bearish_case: 'سناریوی نزولی بدون شواهد کافی قابل ارزیابی نیست.',
+      },
+      sector_rotation_takeaway: 'داده کافی برای ارزیابی چرخش نقدینگی بین صنایع وجود ندارد.',
+      key_triggers: [],
+      risk_note: 'این گزارش به دلیل ناکافی بودن داده‌های محورها فاقد جهت‌گیری تحلیلی است.',
+      sources_used: [],
+      profile_used: input.regime.calibration_label || input.regime.calibration_profile || 'نامشخص',
+      regime_retrieved_at: input.regime.retrieved_at || null,
+      active_symbol_linked: input.active_symbol
+        ? input.active_symbol.symbol || input.active_symbol.ins_code
+        : null,
+      model: 'بدون فراخوانی هوش مصنوعی؛ داده ناکافی',
+      generated_at: new Date().toISOString(),
+    };
+  }
+
+  const systemInstruction = [
+    'شما تحلیلگر ارشد بازار سرمایه ایران هستید.',
+    'موضوع تحلیل فقط اقتصاد ایران، بورس تهران، فرابورس و نمادهای پذیرفته‌شده در بازار ایران است.',
+    'صرفاً از اطلاعات JSON ورودی استفاده کنید؛ هیچ خبر، عدد، نرخ، تاریخ، منبع یا احتمال تازه‌ای نسازید.',
+    'احتمال‌های نامشخص در سناریوهای موجود باید نامشخص باقی بمانند؛ برای آن‌ها عدد تخمینی تولید نکنید.',
+    'داده‌های ناکافی، ناقص، قدیمی یا متناقض را صریحاً اعلام کنید و سطح اطمینان را متناسب با آن کاهش دهید.',
+    'بک‌تست فقط در صورت وجود داده و شاخص معتبر قابل استناد است؛ از تعمیم نتایج محدود خودداری کنید.',
+    'سناریوهای صعودی و نزولی را شرطی و همراه با محرک یا شرط ابطال توضیح دهید.',
+    'هیچ توصیه قطعی خرید یا فروش صادر نکنید.',
+    'تمام متن‌ها فارسی، روشن، مختصر و مبتنی بر شواهد باشند.',
+  ].join(' ');
+
+  const prompt = [
+    'بر اساس داده‌های زیر گزارش سناریوی کوتاه‌مدت بازار سرمایه ایران را تولید کن.',
+    'سناریوها باید با رژیم فعلی، وضعیت شش محور، نقدینگی و داده‌های موجود سازگار باشند.',
+    'اگر داده کافی وجود ندارد، جهت‌گیری را «نامشخص» و اطمینان را «کم» انتخاب کن.',
+    'منابع و زمان تولید در سمت سرور تعیین می‌شوند و نباید در خروجی تحلیلی جعل شوند.',
+    JSON.stringify(input),
+  ].join('\n\n');
+
+  let result;
+  try {
+    result = await generate({
+      systemInstruction,
+      prompt,
+      schema: MARKET_SCENARIO_SCHEMA,
+      timeoutMs: 20_000,
+    });
+  } catch (error) {
+    console.error('[SahamYar Market Scenario AI Error]', error);
+    throw new AiServiceError(
+      error instanceof Error
+        ? error.message
+        : 'سرویس‌های رایگان هوش مصنوعی فعلاً در دسترس نیستند.',
+      503,
+    );
+  }
+
+  const parsed = result.data;
+  const rawScenarios =
+    parsed.scenarios && typeof parsed.scenarios === 'object' && !Array.isArray(parsed.scenarios)
+      ? parsed.scenarios as Record<string, unknown>
+      : {};
+
+  const rawTriggers = Array.isArray(parsed.key_triggers)
+    ? parsed.key_triggers
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .slice(0, 8)
+        .map((item) => item.trim().slice(0, 300))
+    : [];
+
+  const sources: string[] = [];
+  if (input.regime.axes_summary.length) sources.push('محورهای رژیم بازار');
+  if (input.regime.liquidity_highlights?.length) sources.push('داده‌های نقدینگی');
+  if (input.regime.fx_usd_free_rial !== null && input.regime.fx_usd_free_rial !== undefined) sources.push('نرخ ارز آزاد');
+  if (input.regime.commodities_summary?.length) sources.push('بازار کالاها');
+  if (input.regime.geopolitical_headlines_top?.length) sources.push('گزارش‌های مرتبط با ایران');
+  if (input.backtest_summary) sources.push('آزمون گذشته‌نگر');
+  if (input.active_symbol) sources.push('تحلیل نماد فعال');
+
+  const requestedStance = typeof parsed.overall_stance === 'string' &&
+    MARKET_STANCES.includes(parsed.overall_stance as MarketScenarioSummaryResponse['overall_stance'])
+      ? parsed.overall_stance as MarketScenarioSummaryResponse['overall_stance']
+      : 'نامشخص';
+
+  let confidence: MarketScenarioSummaryResponse['confidence_level'] =
+    parsed.confidence_level === 'بالا' || parsed.confidence_level === 'متوسط'
+      ? parsed.confidence_level
+      : 'کم';
+
+  let stance = requestedStance;
+  if (availableAxes < 3 && confidence === 'بالا') {
+    confidence = 'متوسط';
+  }
+
+  return {
+    overall_stance: stance,
+    horizon: scenarioText(parsed.horizon, 'کوتاه‌مدت؛ با محدودیت داده'),
+    confidence_level: confidence,
+    executive_summary: scenarioText(
+      parsed.executive_summary,
+      'با توجه به محدودیت داده‌های موجود، جمع‌بندی قابل اتکایی برای جهت بازار در دسترس نیست.',
+    ),
+    scenarios: {
+      base_case: scenarioText(rawScenarios.base_case, 'سناریوی پایه به دلیل محدودیت داده قابل تعیین نیست.'),
+      bullish_case: scenarioText(rawScenarios.bullish_case, 'سناریوی صعودی نیازمند داده و شواهد تأییدکننده بیشتر است.'),
+      bearish_case: scenarioText(rawScenarios.bearish_case, 'سناریوی نزولی نیازمند داده و شواهد تأییدکننده بیشتر است.'),
+    },
+    sector_rotation_takeaway: scenarioText(
+      parsed.sector_rotation_takeaway,
+      'داده کافی برای نتیجه‌گیری درباره چرخش نقدینگی بین صنایع وجود ندارد.',
+    ),
+    key_triggers: rawTriggers,
+    risk_note: scenarioText(
+      parsed.risk_note,
+      'این گزارش سناریومحور و مبتنی بر داده‌های موجود است؛ کمبود یا تغییر داده‌ها می‌تواند نتیجه را تغییر دهد.',
+    ),
+    sources_used: sources,
+    profile_used: input.regime.calibration_label || input.regime.calibration_profile || 'نامشخص',
+    regime_retrieved_at: input.regime.retrieved_at || null,
+    active_symbol_linked: input.active_symbol
+      ? input.active_symbol.symbol || input.active_symbol.ins_code
+      : null,
+    model: `${result.provider} / ${result.model}`,
     generated_at: new Date().toISOString(),
   };
 }

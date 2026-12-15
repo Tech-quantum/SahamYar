@@ -1,155 +1,356 @@
 SAHAMYAR - HANDOFF DOCUMENT
-Updated: 2026-11-28
+Updated: 2026-12-15
 
-1. REPOSITORY AND VERIFIED BASELINE
-Repository: https://github.com/Tech-quantum/SahamYar.git
-Termux working directory: ~/SahamYar/repo-check
-Primary branch: main
-Verified main baseline before this documentation update:
-37bcf9df04ce9b2a8a8b417cd60fe677218e43f3
+1. REPOSITORY AND CURRENT GIT STATE
 
-This handoff records the engineering state at the stated snapshot. For the
-latest repository state, verify the current main commit and any open pull requests.
+Repository:
+https://github.com/Tech-quantum/SahamYar.git
 
-2. PRODUCT DEFINITION
-SahamYar is an intelligent analysis assistant for the Iranian capital market.
-Its intended scope includes market/instrument analysis, technical and
-fundamental evidence, official disclosures/news, Iran macroeconomy,
-geopolitical conditions, liquidity/market behavior and relevant
-global/parallel markets.
+Termux working directory:
+~/SahamYar/merge-candidate
 
-The product must separate source facts, deterministic calculations and
-AI interpretation. Any analytical opinion must expose its evidence,
-uncertainty, time horizon and risks.
+Web application directory:
+~/SahamYar/merge-candidate/web
+
+Local branch:
+feature/sahamyar-core
+
+Local HEAD at review:
+ad56583
+
+GitHub origin/main at review:
+1263a6da0a7af8ed4d3979f275ae11aa8df0911d
+
+The local baseline tree matched origin/main before the current
+uncommitted local work. The old feature branch upstream was deleted
+and is no longer available after fetch.
+
+No new archive branch has been created.
+No commit, push, merge or deployment was performed during this review.
+
+Proposed archive branch name for a later, separately approved operation:
+archive/termux-full-sync-2026-12-15
+
+Do not create this branch until documentation review and local-file
+preservation/security review are complete and the user explicitly
+approves branch creation.
+
+2. PRODUCT DEFINITION AND BOUNDARIES
+
+SahamYar is an intelligent decision-support application for the
+Iranian capital market.
+
+Its purpose is to analyze listed instruments and Iranian market
+conditions using technical, fundamental, macroeconomic, liquidity,
+operational and relevant geopolitical evidence.
+
+News and geopolitical information are included only when they can
+materially affect the Iranian capital market or listed instruments.
+SahamYar is not a general news reader and must not expand into
+unrelated world-news coverage.
 
 Explicitly out of scope:
-- Personal portfolio management.
-- User transaction recording/management.
-- Personal cost basis or profit/loss calculations.
+- Personal portfolio management and accounting.
+- Personal cost-basis and profit/loss calculations.
 - Excel imports of personal transactions.
-- Brokerage order placement or automatic trading.
+- Brokerage order placement and automatic trading.
 
-3. TECHNOLOGY AND STRUCTURE
+BUY, SELL, HOLD or WAIT decisions must remain conditional on adequate
+evidence. Reasons, risks, uncertainty and scenarios must be exposed.
+Missing or insufficient data must never be replaced with invented
+values or scores.
+
+3. TECHNOLOGY AND PROJECT STRUCTURE
+
 Android:
 - Kotlin and Jetpack Compose.
 - Retrofit/OkHttp API client.
 - Room local database.
 - Application ID: com.techquantum.sahamyar.
-- Version 1.0.0; minSdk 26; compileSdk/targetSdk 36; JVM target 17.
-- Current API base URL: http://127.0.0.1:8000/ for same-device local
-  development. Preserve this setting unless the network topology is
-  deliberately changed and tested.
+- Historical configuration: version 1.0.0, minSdk 26,
+  compileSdk/targetSdk 36 and JVM target 17.
 
-Backend:
-- Python 3.11+, Flask, httpx, pytest and Ruff.
-- TSETMC provider for instrument/market data.
-- Codal client/parser for financial reports.
-- Market-hours/calendar modules.
-- Price service and in-memory refresh scheduler.
+Python backend:
+- Flask-based backend and existing market/data services.
+- Historical backend tests and Android build results are recorded
+  in section 11; they are not fresh verification of this snapshot.
 
-4. IMPLEMENTED BACKEND SURFACE
-- TSETMC instrument search and details.
-- Price and daily-history retrieval.
-- Instrument categories COMMON_STOCK, RIGHTS, FUND, DEBT and OTHER.
-- Technical indicators: SMA, EMA, RSI, MACD, Bollinger Bands, ATR,
-  Stochastic, OBV, volume SMA and volume ratio.
-- Codal report search/retrieval, parsing of five financial-statement
-  structures and metric standardization.
-- Overall market status, market-scoped status and instrument-scoped status.
-- Calendar data and market-event handling with fail-closed behavior when
-  the current calendar is missing or invalid.
-- Sanitized provider-facing API errors.
+Web application:
+- React, TypeScript and Vite frontend.
+- Node.js/TypeScript server and API routes.
+- Located under web/.
+- package.json is under web/, not at repository root.
+- npm start runs the local server through tsx server.ts.
+- npm run build runs the Vite production build.
+- npm run lint runs tsc --noEmit.
+- Tests use Node test conventions and tsx.
 
-Technical analysis is currently restricted to COMMON_STOCK and RIGHTS where
-validated. Search support must not be confused with analysis support.
+Termux environment observed during this review:
+- Node.js 24.23.0
+- npm 12.2.3
+- Python 3.14.10
+- Git 2.56.1
 
-5. IMPORTANT API ROUTES
-- GET /health
-- GET /api/v1/market/status
-- GET /api/v1/markets/{market}/status
-- GET /api/v1/stocks/search?q=
-- GET /api/v1/stocks/{ins_code}
-- GET /api/v1/stocks/{ins_code}/market-status
-- GET /api/v1/stocks/{ins_code}/prices
-- GET /api/v1/stocks/{ins_code}/history?count=
-- GET /api/v1/stocks/{ins_code}/analysis?count=
-- GET /api/v1/stocks/{ins_code}/financial-reports?page=
-- GET /api/v1/stocks/{ins_code}/financial-reports/{tracing_no}?page=
+4. WEB MARKET REGIME MODEL
 
-6. VERIFIED TESTS AND BUILD (2026-11-28)
-On the synchronized local main snapshot:
-- Backend: python -m pytest -q -> 469 passed in 3.27s.
-- Android: ./gradlew testDebugUnitTest --rerun-tasks ->
-  BUILD SUCCESSFUL; 26 Gradle tasks executed. No test-case count was
-  printed in the captured summary.
-- Android: ./gradlew testDebugUnitTest assembleDebug ->
-  BUILD SUCCESSFUL; debug APK assembly completed. Unit-test task was
-  UP-TO-DATE in that combined run.
-- GitHub Actions run #38 on main succeeded for Backend Tests and Android
-  Debug Build.
+The Iranian market regime model has six independent axes:
+1. stock_regime
+2. geopolitical
+3. market_operations
+4. macro_economy
+5. liquidity_flow
+6. sectors_parallel
 
-Local Gradle emitted Android SDK repository-manifest download warnings; the
-reported tasks nevertheless completed successfully.
+Main backend files:
+- web/server/marketRegime.ts
+- web/server/externalFeeds.ts
+- web/server/regimeBacktest.ts
+- web/server/regimeHistoryStore.ts
 
-These results apply to the stated snapshot only. Re-run after code changes.
+Main API routes:
+- GET /api/v1/market/regime
+- GET /api/v1/market/regime/history
+- GET /api/v1/market/regime/backtest
+- POST /api/v1/market/regime/ai-summary
 
-7. CURRENT LIMITATIONS
-- Codal parsing and statement standardization exist; complete fundamental
-  ratio calculations, multi-period comparisons and fundamental scoring
-  are not finished.
-- News, macroeconomic, geopolitical, liquidity/flow and global-market
-  providers are not fully connected and verified.
-- The current analysis API uses INSUFFICIENT_DATA as its recommendation
-  action while the wider evidence set is incomplete. Do not claim a complete
-  BUY/SELL/HOLD/WAIT recommendation engine.
-- Price cache, subscriptions and scheduler state are in-memory.
-- Durable watchlist/alert persistence, authentication/authorization and
-  multi-worker scheduler coordination are incomplete.
-- The scheduler starts through python -m app.main. WSGI imports do not run
-  the module entry point; production worker lifecycle remains unresolved.
-- Production deployment is deferred.
-- Android/backend workflows need systematic device-level end-to-end testing;
-  successful unit tests/build do not prove every UI flow is integrated.
+The main dashboard receives its data through its parent view.
+It is not itself the data-fetching layer.
 
-8. DATA QUALITY RULES
-- Missing data is not zero; never fabricate values or signals.
-- Distinguish AVAILABLE, PARTIAL, UNAVAILABLE, INSUFFICIENT_DATA,
-  UNSUPPORTED and ERROR.
-- Preserve source, retrieved_at, as_of, units and report period/type.
-- Mark cached values and timestamps.
-- Do not turn model-generated interpretation into a source fact.
-- Preserve conflicting evidence and uncertainty.
-- Technical indicators alone are not guaranteed trading signals.
+Known remaining work:
+- Independently expose FX, commodities and macro-inflation statuses
+  in the dashboard.
+- Clearly identify stale data when refreshes fail.
+- Complete data-source coverage and validation.
+- Validate history and backtest coverage and statistical methodology.
+- Verify all six axes across relevant runtime states.
+- Do not interpret sample results as proof of full model validity.
 
-9. NEXT ENGINEERING PRIORITIES
-1. Verify Android-to-backend API workflows on the target device.
-2. Complete fundamental calculations only with comparable, validated
-   Codal data and traceable formulas.
-3. Integrate and verify trusted news, macroeconomic, geopolitical,
-   liquidity and global/parallel-market providers.
-4. Complete the six-axis analysis and evidence-combination architecture
-   without filling missing inputs with fabricated scores.
-5. Design durable subscriptions, authentication and scheduler coordination.
-6. Complete production hardening/deployment only after local functionality
-   is stable.
-7. Keep Persian ASR/TTS as a final deferred phase.
+Keep exchange trading status separate from data availability.
+AVAILABLE means "داده موجود است".
+INSUFFICIENT_DATA means "داده ناکافی است".
+These statuses do not indicate whether the exchange is open or closed.
 
-10. LOCAL GIT SAFETY
-At the last Termux status check, main matched origin/main. These untracked
-local files were intentionally preserved and were not part of the tracked
-main snapshot:
+5. AI PROVIDER AND AI SERVICE AUDIT
+
+Main files:
+- web/server/aiProvider.ts
+- web/server/aiAnalysis.ts
+- web/server/announcementAnalysis.ts
+
+Provider configuration observed:
+- Gemini primary model: gemini-3.1-flash-lite
+- OpenRouter fallback model: openrouter/free
+- Default timeout: 20 seconds
+- OpenRouter fallback requires its own configured key.
+- Placeholder keys are rejected.
+- No automatic paid upgrade or billing behavior is authorized.
+
+Reviewed AI routes:
+- POST /api/v1/market/regime/ai-summary
+- POST /api/v1/stocks/:ins_code/announcement-impact
+- POST /api/v1/stocks/:ins_code/ai-technical-report
+
+Frontend callers include:
+- AiTechnicalWidget
+- StockDetailPanel
+- ObserverImpactCard
+- AnalysisHubView
+
+Provider dependency injection was added for isolated tests.
+
+Dedicated provider tests:
+File: web/tests/aiProvider.test.ts
+
+Command:
+cd ~/SahamYar/merge-candidate/web
+npx tsx --test tests/aiProvider.test.ts
+
+Recorded result:
+8 tests passed, 0 failed.
+
+Coverage includes:
+- Gemini primary-provider selection.
+- OpenRouter fallback after Gemini failure.
+- Missing and placeholder keys.
+- Valid and invalid JSON.
+- HTTP errors.
+- Timeout and abort behavior.
+- Logging and error handling without secret leakage.
+
+These tests use mocks. They do not prove live provider connectivity
+and do not consume real API credits.
+
+Live Gemini diagnostic:
+An HTTP 403 response was observed. Its exact cause was not established.
+It does not prove that the API key or model identifier is invalid.
+OpenRouter live connectivity was not verified.
+
+TypeScript verification:
+npx tsc --noEmit could not complete in the Termux environment because
+the platform-specific TypeScript package was unavailable.
+This is an environment limitation, not a confirmed source-code error.
+Do not claim a successful type-check for this review.
+
+6. INCOMPLETE FRONTEND/BACKEND INTEGRATION
+
+SmartPredictView requests:
+GET /api/v1/market/regime
+
+The regime endpoint returned data in the observed test.
+
+SmartPredictView also requests:
+POST /api/v1/stocks/:ins_code/timing-prediction
+
+No matching backend route was found during the audit.
+This timing-prediction integration is incomplete and has not been
+verified end-to-end.
+
+Do not claim that the presence of a frontend caller or API client
+method proves that a backend implementation exists.
+
+7. OTHER KNOWN LIMITATIONS
+
+- Fundamental ratios and multi-period scoring still require
+  complete, comparable and validated Codal data.
+- External feeds have incomplete coverage and require further
+  freshness, reliability and provenance validation.
+- AI output must remain separate from source facts and deterministic
+  calculations.
+- JSON root-object parsing does not by itself prove full schema
+  conformance of every AI response.
+- Existing route tests and mocked provider tests do not establish
+  successful live Gemini or OpenRouter access.
+- Price alerts and SmartPredict-related local files require
+  implementation and integration review before being treated as
+  completed product capabilities.
+- Do not expand product scope into unrelated news or trading features.
+
+8. LOCAL FILES AND PRESERVATION
+
+The following tracked files were modified locally during the review:
+- web/server.ts
+- web/server/aiAnalysis.ts
+- web/server/aiProvider.ts
+- web/server/marketRegime.ts
+- web/src/components/AnalysisLayerCard.tsx
+- web/src/components/FundamentalAnalysisCard.tsx
+- web/src/components/MarketRegimeDashboard.tsx
+- web/src/components/StockDetailPanel.tsx
+- web/src/types/market.ts
+
+There are also numerous untracked files, experimental components,
+test files and timestamped backups. Examples include:
+- web/backups/
+- web/tests/aiProvider.test.ts
+- web/tests/marketScenarioAi.test.ts
+- web/server/alertsStore.ts
+- web/src/components/PriceAlertsWidget.tsx
+- web/src/components/SmartPredictView.tsx
+- web/services and other supporting files
 - app.py
 - settings.gradle.kts.before-aliyun
+- additional .before-* and .bak-* files
 
-Inspect them before any staging, moving or deletion. Do not assume they are
-disposable. Never use git reset --hard, git clean, force-push or overwrite
-user work. Review diffs before commit/PR/merge.
+This list is not exhaustive. Inspect the actual Git status before
+any staging or synchronization decision.
 
-11. DOCUMENTS TO KEEP SYNCHRONIZED
-- README.md: project overview, architecture, setup and API.
-- STATUS.txt: dated verified status and limitations.
-- ROADMAP_DEFERRED.md: unfinished work and prerequisites.
-- AGENTS.md: engineering, security, data and testing rules.
-- HISTORY.md: dated decisions and verified milestones.
-- TERMUX_COMMANDS.md: safe local commands.
-- Handoff Document.txt: current state and next steps.
+Preserve all local modifications, untracked files, backups and
+generated user data. Do not delete files merely because they are
+untracked, ignored, experimental or apparently redundant.
+
+Sensitive and local-only files/data must not be published:
+- web/.env
+- local.properties
+- runtime caches and build outputs
+- node_modules and virtual environments
+- web/server/data/regime_history.json
+- other credentials, private configuration and local-only data
+
+The documentation backup directory exists:
+documentation-backup-2026-12-15/
+
+It contains the original seven documentation files as copied before
+the authorized documentation updates.
+
+9. DOCUMENTATION STATUS
+
+The following documentation files have been updated or are being
+maintained for the 2026-12-15 project snapshot:
+- README.md
+- STATUS.txt
+- ROADMAP_DEFERRED.md
+- AGENTS.md
+- HISTORY.md
+- TERMUX_COMMANDS.md
+- Handoff Document.txt
+
+Original versions are preserved in documentation-backup-2026-12-15/.
+
+Review the final diffs and confirm all seven files before proceeding
+to Git branch creation or synchronization.
+
+10. TERMUX WORKFLOW
+
+Use the repository root for Git and documentation commands:
+cd ~/SahamYar/merge-candidate
+
+Use the web directory for Node/npm commands:
+cd ~/SahamYar/merge-candidate/web
+
+The root directory has no package.json.
+
+Start the web server only when needed:
+cd ~/SahamYar/merge-candidate/web
+npm start
+
+The server occupies that Termux session. Use a separate Termux
+session for tests and other commands. Stop the server with Ctrl+C.
+
+No server is required for documentation edits or Git status review.
+
+Do not use rg or ss. Use grep for text searches and $TMPDIR for
+temporary files. Never display or request API key values.
+
+11. HISTORICAL VERIFICATION SNAPSHOTS
+
+The following results belong to the 2026-11-28 main snapshot,
+not to the current uncommitted state:
+
+- Backend: python -m pytest -q reported 469 passed in 3.27 seconds.
+- Android: ./gradlew testDebugUnitTest --rerun-tasks completed
+  successfully; 26 Gradle tasks were executed. The captured summary
+  did not report a test-case count.
+- Android: ./gradlew testDebugUnitTest assembleDebug completed
+  successfully and assembled the debug APK. The unit-test task was
+  up-to-date in that combined run.
+- GitHub Actions run #38 on main succeeded for Backend Tests and
+  Android Debug Build.
+
+These are historical records and must not be presented as tests
+rerun on 2026-12-15.
+
+12. NEXT STEPS AND APPROVAL BOUNDARIES
+
+Immediate work:
+1. Finish reviewing all seven updated documentation files.
+2. Review their diffs and confirm no unintended changes.
+3. Review the complete tracked and untracked file inventory.
+4. Perform a careful security review before selecting files for
+   publication.
+5. Define an explicit allowlist of files suitable for GitHub archive.
+6. Preserve local-only secrets, generated data, caches and build files.
+
+Only after those reviews, ask for explicit approval to create the
+proposed archive branch based on origin/main.
+
+Branch creation, staging, commit and push are separate operations.
+Approval for one does not imply approval for the others.
+
+Never use git reset --hard, git clean, force-push or destructive
+commands. Never overwrite or delete user work without explicit
+approval.
+
+Do not deploy or modify application source code as part of the
+documentation and archive workflow without separate approval.
+
+END OF HANDOFF

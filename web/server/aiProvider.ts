@@ -13,6 +13,26 @@ interface StructuredAiRequest {
   timeoutMs?: number;
 }
 
+export interface AiProviderDependencies {
+  geminiGenerateContent?: (input: {
+    apiKey: string;
+    model: string;
+    contents: string;
+    config: {
+      systemInstruction: string;
+      responseMimeType: 'application/json';
+      responseJsonSchema: unknown;
+    };
+    timeoutMs: number;
+  }) => Promise<{ text?: string | null }>;
+  fetch?: typeof fetch;
+  env?: Record<string, string | undefined>;
+  warn?: (...args: unknown[]) => void;
+  error?: (...args: unknown[]) => void;
+  setTimeout?: typeof setTimeout;
+  clearTimeout?: typeof clearTimeout;
+}
+
 const GEMINI_MODEL = 'gemini-3.1-flash-lite';
 const OPENROUTER_MODEL = 'openrouter/free';
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -112,18 +132,27 @@ async function generateWithGemini(
   apiKey: string,
   request: StructuredAiRequest,
   timeoutMs: number,
+  dependencies: AiProviderDependencies,
 ): Promise<StructuredAiResult> {
-  const ai = getGeminiClient(apiKey, timeoutMs);
+  const config = {
+    systemInstruction: request.systemInstruction,
+    responseMimeType: 'application/json' as const,
+    responseJsonSchema: normalizeJsonSchema(request.schema),
+  };
 
-  const response = await ai.models.generateContent({
-    model: GEMINI_MODEL,
-    contents: request.prompt,
-    config: {
-      systemInstruction: request.systemInstruction,
-      responseMimeType: 'application/json',
-      responseJsonSchema: normalizeJsonSchema(request.schema),
-    },
-  });
+  const response = dependencies.geminiGenerateContent
+    ? await dependencies.geminiGenerateContent({
+        apiKey,
+        model: GEMINI_MODEL,
+        contents: request.prompt,
+        config,
+        timeoutMs,
+      })
+    : await getGeminiClient(apiKey, timeoutMs).models.generateContent({
+        model: GEMINI_MODEL,
+        contents: request.prompt,
+        config,
+      });
 
   const content = response.text?.trim();
   if (!content) throw new Error('EMPTY_GEMINI_RESPONSE');
@@ -139,12 +168,16 @@ async function generateWithOpenRouter(
   apiKey: string,
   request: StructuredAiRequest,
   timeoutMs: number,
+  dependencies: AiProviderDependencies,
 ): Promise<StructuredAiResult> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const scheduleTimeout = dependencies.setTimeout ?? setTimeout;
+  const cancelTimeout = dependencies.clearTimeout ?? clearTimeout;
+  const timeout = scheduleTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    const fetchImpl = dependencies.fetch ?? fetch;
+    const response = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -196,20 +229,22 @@ async function generateWithOpenRouter(
       model: payload.model || OPENROUTER_MODEL,
     };
   } finally {
-    clearTimeout(timeout);
+    cancelTimeout(timeout);
   }
 }
 
 export async function generateStructuredAiResponse(
   request: StructuredAiRequest,
+  dependencies: AiProviderDependencies = {},
 ): Promise<StructuredAiResult> {
   const timeoutMs = Math.max(
     5_000,
     Math.min(request.timeoutMs ?? DEFAULT_TIMEOUT_MS, 60_000),
   );
 
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
+  const env = dependencies.env ?? process.env;
+  const geminiKey = env.GEMINI_API_KEY?.trim();
+  const openRouterKey = env.OPENROUTER_API_KEY?.trim();
 
   const hasGeminiKey =
     Boolean(geminiKey) && geminiKey !== 'MY_GEMINI_API_KEY';
@@ -226,12 +261,12 @@ export async function generateStructuredAiResponse(
 
   if (hasGeminiKey && geminiKey) {
     try {
-      return await generateWithGemini(geminiKey, request, timeoutMs);
+      return await generateWithGemini(geminiKey, request, timeoutMs, dependencies);
     } catch (error) {
       const status = getErrorStatus(error);
       failures.push(`Gemini:${status ?? 'upstream_error'}`);
 
-      console.warn(
+      (dependencies.warn ?? console.warn)(
         '[SahamYar AI] Gemini failed; trying the next configured provider.',
         { status: status ?? null },
       );
@@ -244,18 +279,19 @@ export async function generateStructuredAiResponse(
         openRouterKey,
         request,
         timeoutMs,
+        dependencies,
       );
     } catch (error) {
       const status = getErrorStatus(error);
       failures.push(`OpenRouter:${status ?? 'upstream_error'}`);
 
-      console.warn('[SahamYar AI] OpenRouter request failed.', {
+      (dependencies.warn ?? console.warn)('[SahamYar AI] OpenRouter request failed.', {
         status: status ?? null,
       });
     }
   }
 
-  console.error('[SahamYar AI] All configured providers failed.', failures);
+  (dependencies.error ?? console.error)('[SahamYar AI] All configured providers failed.', failures);
 
   throw new Error(
     'سرویس‌های رایگان هوش مصنوعی فعلاً در دسترس نیستند یا سهمیه آن‌ها به پایان رسیده است. لطفاً بعداً دوباره تلاش کنید.',

@@ -31,6 +31,7 @@ import {
   StockPriceResponse,
   WatchlistEntry,
 } from '../types/market';
+import { getAnalysisStatusLabel, getRecommendationActionLabel } from '../services/analysisStatus';
 import { AiTechnicalWidget } from './AiTechnicalWidget';
 import { ChartPoint, PriceChart } from './PriceChart';
 
@@ -88,7 +89,7 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
     else setLoading(true);
     setError(null);
     setPartialWarning(null);
-    onAnalysisStateChange?.(null, true, null);
+    onAnalysisStateChange?.(forceRefresh ? analysis : null, true, null);
 
     try {
       const detailRes = await sahamyarApi.getStockDetail(insCode, signal);
@@ -109,10 +110,11 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
           mktStatusPromise,
         ]);
         if (signal?.aborted) return;
-        setAnalysis(analysisRes);
+        const displayedAnalysis = analysisRes ?? (forceRefresh ? analysis : null);
+        setAnalysis(displayedAnalysis);
         setSymbolMarketStatus(mktStatusRes);
         onAnalysisStateChange?.(
-          analysisRes,
+          displayedAnalysis,
           false,
           analysisRes ? null : 'تحلیل ساختاریافته این نماد دریافت نشد.',
         );
@@ -142,9 +144,10 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
         analysisRes.status === 'fulfilled'
           ? analysisRes.value
           : (failedParts.push('محاسبه تحلیل'), null);
-      setAnalysis(resolvedAnalysis);
+      const displayedAnalysis = resolvedAnalysis ?? (forceRefresh ? analysis : null);
+      setAnalysis(displayedAnalysis);
       onAnalysisStateChange?.(
-        resolvedAnalysis,
+        displayedAnalysis,
         false,
         resolvedAnalysis ? null : 'محاسبه تحلیل نماد با خطا مواجه شد.',
       );
@@ -159,7 +162,7 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
       if (signal?.aborted || (err as Error).name === 'AbortError') return;
       const message = (err as Error).message || 'خطا در دریافت اطلاعات نماد';
       setError(message);
-      onAnalysisStateChange?.(null, false, message);
+      onAnalysisStateChange?.(forceRefresh ? analysis : null, false, message);
     } finally {
       if (!signal?.aborted) {
         setLoading(false);
@@ -554,7 +557,7 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                   ارزیابی هوشمند چندلایه (مبتنی بر شواهد)
                 </h3>
                 <span className="rounded-lg bg-[#FF8A00]/15 px-3 py-1 text-xs font-semibold text-[#FF8A00]">
-                  وضعیت تحلیل: {analysis.analysis_status} • اقدام: {analysis.recommendation.action}
+                  وضعیت تحلیل: {getAnalysisStatusLabel(analysis.analysis_status)} • اقدام: {getRecommendationActionLabel(analysis.recommendation.action)}
                 </span>
               </div>
 
@@ -599,7 +602,7 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                                 : 'bg-white/10 text-[#A6ABB3]'
                           }`}
                         >
-                          {layer.status}
+                          {getAnalysisStatusLabel(layer.status)}
                         </span>
                       </div>
                       <p className="mt-2 text-[11px] leading-5 text-[#A6ABB3]">

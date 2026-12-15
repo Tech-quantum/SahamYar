@@ -235,7 +235,7 @@ export interface StockAnalysisResponse {
   };
   market_regime_context?: {
     operational_status: string;
-    is_trading_day: boolean;
+    is_trading_day: boolean | null;
     sector_sensitivity: {
       sector: string | null;
       key_macro_drivers: string[];
@@ -462,7 +462,7 @@ export type RegimeCalibrationProfile = 'conservative' | 'standard' | 'sensitive'
 
 export type EvidenceTier =
   | 'داده رسمی بازار'
-  | 'گزارش چندمنبعی و رسمی'
+  | 'گزارش ناشران مختلف؛ بدون تأیید مستقل'
   | 'ترکیب داده رسمی و برآورد مدل';
 
 export interface FundFlowBucket {

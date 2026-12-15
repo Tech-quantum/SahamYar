@@ -7,6 +7,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { formatAmount, sahamyarApi } from '../services/api';
+import { getAnalysisStatusLabel } from '../services/analysisStatus';
 import {
   CodalFinancialReportDetailResponse,
   FundamentalAnalysisResponse,
@@ -236,7 +237,7 @@ export const FundamentalAnalysisCard: React.FC<FundamentalAnalysisCardProps> = (
                     : 'text-[#A6ABB3]'
               }`}
             >
-              {data.status}
+              {getAnalysisStatusLabel(data.status)}
             </span>
           </div>
 

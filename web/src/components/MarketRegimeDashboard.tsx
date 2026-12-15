@@ -32,6 +32,7 @@ import {
   RegimeHistoryResponse,
   StockAnalysisResponse,
 } from '../types/market';
+import { getAnalysisStatusLabel, getRecommendationActionLabel } from '../services/analysisStatus';
 import { AnalysisLayerCard } from './AnalysisLayerCard';
 
 interface MarketRegimeDashboardProps {
@@ -356,7 +357,7 @@ export const MarketRegimeDashboard: React.FC<MarketRegimeDashboardProps> = ({
               </div>
             )}
 
-            {/* Short-Term Market Scenario Summary Report (Generated from AnalysisHubView Data & Linked to Smart Prediction) */}
+            {/* Short-Term Market Scenario Summary Report (Generated from AnalysisHubView Data) */}
             <div
               id="market-scenario-summary-card"
               className="rounded-xl bg-[#17191D] p-4 border border-[#FF8A00]/30 space-y-3"
@@ -371,7 +372,7 @@ export const MarketRegimeDashboard: React.FC<MarketRegimeDashboardProps> = ({
                     </span>
                   </h4>
                   <p className="mt-0.5 text-[11px] text-[#A6ABB3]">
-                    جمع‌بندی هوشمند ۶ محور رژیم بازار، گردش نقدینگی، ارز/کامودیتی، ریسک سیاسی و اعتبارسنجی گذشته‌نگر؛ متصل به دکمه «دریافت پیش‌بینی هوشمند» نمادها
+                    جمع‌بندی هوشمند ۶ محور رژیم بازار، گردش نقدینگی، ارز/کامودیتی، ریسک سیاسی و اعتبارسنجی گذشته‌نگر؛ با لحاظ وضعیت نماد انتخاب‌شده در صورت وجود
                   </p>
                 </div>
 
@@ -419,7 +420,7 @@ export const MarketRegimeDashboard: React.FC<MarketRegimeDashboardProps> = ({
                 <div className="rounded-lg bg-[#252930]/60 p-3 text-[11px] leading-6 text-[#A6ABB3] border border-white/5">
                   داده‌های زنده میز تحلیل (برچسب کلان «{regime.composite.macro_regime_label}»، ریسک سیستماتیک «
                   {regime.composite.systematic_risk}» و جریان نقدینگی) برای تولید گزارش خلاصه سناریوی کوتاه‌مدت آماده است. همچنین با کلیک روی دکمه{' '}
-                  <strong className="text-[#FF8A00]">«دریافت پیش‌بینی هوشمند»</strong> در بخش نماد، این خلاصه به‌صورت خودکار تولید و با تحلیل نماد پیوند داده می‌شود.
+                  <strong className="text-[#FF8A00]">«تولید گزارش خلاصه سناریوی بازار»</strong> کلیک کنید. در صورت انتخاب نماد و وجود تحلیل آن، اطلاعات نماد نیز در گزارش لحاظ می‌شود.
                 </div>
               )}
 
@@ -584,6 +585,19 @@ export const MarketRegimeDashboard: React.FC<MarketRegimeDashboardProps> = ({
                         </div>
 
                         <p className="text-[11px] leading-5 text-[#A6ABB3]">{axis.summary}</p>
+
+                        {axis.missing_data.length > 0 && (
+                          <div className="rounded-lg border border-[#FF8A00]/20 bg-[#FF8A00]/[0.06] px-2.5 py-2">
+                            <div className="mb-1 text-[10px] font-bold text-[#FF8A00]">
+                              کمبودهای داده‌ای
+                            </div>
+                            <ul className="list-disc space-y-1 pr-4 text-[10px] leading-4 text-[#A6ABB3]">
+                              {axis.missing_data.map((item, idx) => (
+                                <li key={idx}>{item}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
 
                         <div className="space-y-1 border-t border-white/5 pt-2">
                           {axis.metrics.map((m, idx) => (
@@ -1459,7 +1473,7 @@ export const MarketRegimeDashboard: React.FC<MarketRegimeDashboardProps> = ({
                     : 'bg-white/10 text-[#A6ABB3] border-white/15'
               }`}
             >
-              وضعیت تحلیل: {symbolAnalysis.analysis_status} • پیشنهاد: {symbolAnalysis.recommendation.action}
+              وضعیت تحلیل: {getAnalysisStatusLabel(symbolAnalysis.analysis_status)} • پیشنهاد: {getRecommendationActionLabel(symbolAnalysis.recommendation.action)}
             </span>
           )}
         </div>

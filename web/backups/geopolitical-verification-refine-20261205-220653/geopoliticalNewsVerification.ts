@@ -1,0 +1,238 @@
+export type GeopoliticalCategory =
+  | 'تنش نظامی / امنیتی'
+  | 'تحریم / دیپلماسی / آتش‌بس'
+  | 'انرژی / کشتیرانی / منطقه';
+
+export interface GeopoliticalNewsCandidate {
+  title: string;
+  description: string;
+  link: string;
+  published_at: string | null;
+  source: string;
+}
+
+export interface GeopoliticalNewsAssessment {
+  title: string;
+  source: string;
+  category: GeopoliticalCategory | null;
+  relevant: boolean;
+  source_domain_verified: boolean;
+  secure_link: boolean;
+  publication_date_valid: boolean;
+  fresh: boolean;
+  corroborated: boolean;
+  corroborating_sources: string[];
+  preliminary_evidence_score: number;
+  assessment_notes: string[];
+  eligible_for_manual_review: boolean;
+}
+
+const SOURCE_DOMAINS: Record<string, string[]> = {
+  irna: ['irna.ir'],
+  bbc: ['bbc.co.uk', 'bbc.com'],
+  'al jazeera': ['aljazeera.com'],
+};
+
+const CONTEXT_REGEX =
+  /\b(iran|iranian|tehran|israel|israeli|gaza|palestine|lebanon|yemen|houthi|iraq|syria|saudi arabia|persian gulf|red sea|hormuz|middle east|united states|u\.s\.)\b|ایران|ایرانی|تهران|اسرائیل|اسرائیلی|غزه|فلسطین|لبنان|یمن|حوثی|عراق|سوریه|عربستان|خلیج فارس|دریای سرخ|تنگه هرمز|خاورمیانه|آمریکا/i;
+
+const MILITARY_REGEX =
+  /\b(military|war|attack|strike|missile|drone|weapon|troops|airstrike|retaliation|escalation|clash|ceasefire violation)\b|نظامی|جنگ|حمله|موشک|پهپاد|تجاوز|درگیری|حمله هوایی|پاسخ نظامی|تشدید تنش/i;
+
+const DIPLOMACY_REGEX =
+  /\b(sanction|nuclear|negotiation|talks|diplomacy|agreement|deal|treaty|embargo|ceasefire|mediation|envoy)\b|تحریم|هسته‌ای|مذاکره|گفتگو|دیپلماسی|توافق|معاهده|آتش‌بس|میانجیگری|فرستاده/i;
+
+const ENERGY_REGEX =
+  /\b(oil|crude|energy|gas|tanker|shipping|strait|export|pipeline|opec|petroleum|insurance|trade route)\b|نفت|انرژی|گاز|نفتکش|کشتیرانی|تنگه|صادرات|خط لوله|اوپک|بیمه دریایی|مسیر تجاری/i;
+
+const STOP_WORDS = new Set([
+  'iran', 'iranian', 'tehran', 'israel', 'israeli', 'middle', 'east',
+  'iranian', 'official', 'officials', 'says', 'said', 'report', 'reports',
+  'خبر', 'اخبار', 'ایران', 'ایرانی', 'تهران', 'اسرائیل', 'اسرائیلی',
+  'منطقه', 'منطقه‌ای', 'گزارش', 'گفت', 'اعلام', 'کرد', 'شد', 'شود',
+  'برای', 'درباره', 'پس', 'از', 'به', 'در', 'با', 'یک', 'این', 'آن',
+  'the', 'and', 'for', 'from', 'with', 'after', 'over', 'into',
+]);
+
+function sourceKey(source: string): string {
+  const value = source.toLowerCase();
+  if (value.includes('irna') || value.includes('ایرنا')) return 'irna';
+  if (value.includes('bbc')) return 'bbc';
+  if (value.includes('al jazeera') || value.includes('الجزیره')) return 'al jazeera';
+  return '';
+}
+
+function getVerifiedDomain(link: string, source: string): boolean {
+  const key = sourceKey(source);
+  const allowedDomains = SOURCE_DOMAINS[key];
+  if (!allowedDomains) return false;
+
+  try {
+    const url = new URL(link);
+    if (url.protocol !== 'https:') return false;
+
+    const host = url.hostname.toLowerCase();
+    return allowedDomains.some(
+      (domain) => host === domain || host.endsWith(`.${domain}`),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function classifyCategory(
+  title: string,
+  description: string,
+): GeopoliticalCategory | null {
+  const text = `${title} ${description}`;
+
+  // A geopolitical context and a concrete signal are both required.
+  if (!CONTEXT_REGEX.test(text)) return null;
+
+  if (MILITARY_REGEX.test(text)) return 'تنش نظامی / امنیتی';
+  if (DIPLOMACY_REGEX.test(text)) return 'تحریم / دیپلماسی / آتش‌بس';
+  if (ENERGY_REGEX.test(text)) return 'انرژی / کشتیرانی / منطقه';
+
+  return null;
+}
+
+function normalizeText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[يى]/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function eventTokens(candidate: GeopoliticalNewsCandidate): Set<string> {
+  const normalized = normalizeText(`${candidate.title} ${candidate.description}`);
+  return new Set(
+    normalized
+      .split(/\s+/)
+      .filter((token) => token.length >= 3 && !STOP_WORDS.has(token)),
+  );
+}
+
+function isWithin72Hours(
+  first: string | null,
+  second: string | null,
+): boolean {
+  if (!first || !second) return false;
+
+  const a = Date.parse(first);
+  const b = Date.parse(second);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+
+  return Math.abs(a - b) <= 72 * 60 * 60 * 1000;
+}
+
+function sameReportedEvent(
+  first: GeopoliticalNewsCandidate,
+  second: GeopoliticalNewsCandidate,
+  firstCategory: GeopoliticalCategory | null,
+  secondCategory: GeopoliticalCategory | null,
+): boolean {
+  if (!firstCategory || firstCategory !== secondCategory) return false;
+  if (sourceKey(first.source) === sourceKey(second.source)) return false;
+  if (!sourceKey(first.source) || !sourceKey(second.source)) return false;
+  if (!isWithin72Hours(first.published_at, second.published_at)) return false;
+
+  const a = eventTokens(first);
+  const b = eventTokens(second);
+  if (a.size === 0 || b.size === 0) return false;
+
+  const intersection = [...a].filter((token) => b.has(token));
+  const union = new Set([...a, ...b]);
+  const jaccard = intersection.length / union.size;
+
+  // Conservative lexical match: category alone is never sufficient.
+  return intersection.length >= 3 && jaccard >= 0.28;
+}
+
+function assessDate(publishedAt: string | null, now: number) {
+  if (!publishedAt) {
+    return { valid: false, fresh: false };
+  }
+
+  const timestamp = Date.parse(publishedAt);
+  if (!Number.isFinite(timestamp)) {
+    return { valid: false, fresh: false };
+  }
+
+  const age = now - timestamp;
+  const valid = age >= -6 * 60 * 60 * 1000;
+  const fresh = valid && age <= 72 * 60 * 60 * 1000;
+
+  return { valid, fresh };
+}
+
+export function assessGeopoliticalNews(
+  candidates: GeopoliticalNewsCandidate[],
+  now = Date.now(),
+): GeopoliticalNewsAssessment[] {
+  const categories = candidates.map((item) =>
+    classifyCategory(item.title, item.description),
+  );
+
+  return candidates.map((item, index) => {
+    const category = categories[index];
+    const relevant = category !== null;
+    const sourceDomainVerified = getVerifiedDomain(item.link, item.source);
+    const secureLink = (() => {
+      try {
+        return new URL(item.link).protocol === 'https:';
+      } catch {
+        return false;
+      }
+    })();
+    const date = assessDate(item.published_at, now);
+
+    const corroboratingSources = candidates
+      .filter((other, otherIndex) =>
+        otherIndex !== index &&
+        sameReportedEvent(item, other, category, categories[otherIndex]),
+      )
+      .map((other) => other.source);
+
+    const corroborated = corroboratingSources.length > 0;
+
+    // This is a preliminary evidence score, not a probability that the claim is true.
+    let score = 0;
+    if (sourceDomainVerified) score += 20;
+    if (secureLink) score += 10;
+    if (date.valid) score += 15;
+    if (date.fresh) score += 15;
+    if (item.description.trim().length >= 80) score += 10;
+    if (corroborated) score += 30;
+
+    const notes: string[] = [];
+    if (!sourceDomainVerified) notes.push('دامنه لینک با دامنه مورد انتظار منبع تطبیق ندارد.');
+    if (!secureLink) notes.push('لینک HTTPS معتبر نیست.');
+    if (!date.valid) notes.push('تاریخ انتشار وجود ندارد یا قابل اعتبارسنجی نیست.');
+    else if (!date.fresh) notes.push('خبر قدیمی‌تر از بازه ۷۲ ساعته است.');
+    if (!relevant) notes.push('زمینه ژئوپلیتیک همراه با نشانه مشخص موضوعی یافت نشد.');
+    if (relevant && !corroborated) notes.push('گزارش مستقل مشابه از منبع دیگر پیدا نشد.');
+    if (corroborated) notes.push('گزارش مشابه از منبع دیگری با تطبیق واژگانی و زمانی پیدا شد.');
+    notes.push('صحت ادعای خبر و استقلال منشأ گزارش‌ها هنوز نیازمند بررسی متن اصلی و منبع اولیه است.');
+
+    return {
+      title: item.title,
+      source: item.source,
+      category,
+      relevant,
+      source_domain_verified: sourceDomainVerified,
+      secure_link: secureLink,
+      publication_date_valid: date.valid,
+      fresh: date.fresh,
+      corroborated,
+      corroborating_sources: [...new Set(corroboratingSources)],
+      preliminary_evidence_score: score,
+      assessment_notes: notes,
+      eligible_for_manual_review:
+        relevant && sourceDomainVerified && secureLink && date.valid && date.fresh,
+    };
+  });
+}

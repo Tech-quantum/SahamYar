@@ -77,7 +77,7 @@ export const AnalysisLayerCard: React.FC<AnalysisLayerCardProps> = ({
             <span className="text-xs font-bold text-[#F5F5F5]">{title}</span>
           </div>
           <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold shrink-0 ${statusInfo.badgeClass}`}>
-            {statusInfo.code}
+            {statusInfo.label}
           </span>
         </div>
 
